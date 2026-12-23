@@ -272,7 +272,9 @@ static bool CLAP_ABI paramsTextToValue(const clap_plugin_t *,
                                        const char *text,
                                        double *out_value) {
     if (param_id >= phs::kNumParams || !text || !out_value) return false;
-    *out_value = std::clamp(std::atof(text) / 100.0, 0.0, 1.0);
+    float parsed = 0.0f;
+    if (!phs::parseParamText(param_id, text, parsed)) return false;
+    *out_value = parsed;
     return true;
 }
 

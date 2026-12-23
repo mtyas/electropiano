@@ -332,12 +332,143 @@ bool testVst3Bundle(const char* dylibPath) {
     const int onsetVst3 = firstNonSilent(outL);
     std::printf("  -> VST3 note at offset 512 starts at sample %d\n", onsetVst3);
 
+    bool ok = rms > 1e-4f && onsetVst3 >= 512 && onsetVst3 < 520;
+    const auto expect = [&ok](bool passed, const char* what) {
+        std::printf("  -> %s: %s\n", what, passed ? "ok" : "FAIL");
+        ok = ok && passed;
+    };
+
+    // Controllers reach a VST3 plug-in only as changes of the parameters that IMidiMapping names
+    Steinberg::Vst::IMidiMapping* midi = nullptr;
+    comp->queryInterface(Steinberg::kIMidiMappingIID, reinterpret_cast<void**>(&midi));
+    expect(midi != nullptr, "VST3 offers MIDI controller mapping");
+    if (midi) {
+        using Steinberg::int16;
+        using Steinberg::int32;
+        using Steinberg::tresult;
+        const auto idFor = [midi](int controller, int channel = 0) {
+            Steinberg::Vst::ParamID id = 0;
+            return midi->getMidiControllerAssignment(0, static_cast<int16>(channel), static_cast<int16>(controller), id) == Steinberg::kResultOk ? id : 0;
+        };
+        bool allListed = true;
+        for (int channel = 0; channel < 16; ++channel)
+            for (int controller : {1, 11, 64, 66, 67, 74, 128, 129}) {
+                bool listed = false;
+                for (int32 i = 0; i < ctrl->getParameterCount(); ++i) {
+                    Steinberg::Vst::ParameterInfo info{};
+                    ctrl->getParameterInfo(i, info);
+                    listed = listed || info.id == idFor(controller, channel);
+                }
+                allListed = allListed && listed;
+            }
+        expect(allListed, "every mapped controller is a parameter of the plug-in");
+
+        struct Queue : Steinberg::Vst::IParamValueQueue {
+            Steinberg::Vst::ParamID id = 0;
+            double value = 0.0;
+            tresult queryInterface(const Steinberg::TUID, void**) override { return Steinberg::kNoInterface; }
+            Steinberg::uint32 addRef() override { return 1; }
+            Steinberg::uint32 release() override { return 1; }
+            Steinberg::Vst::ParamID getParameterId() override { return id; }
+            int32 getPointCount() override { return 1; }
+            tresult getPoint(int32, int32& offset, double& v) override { offset = 0; v = value; return Steinberg::kResultOk; }
+            tresult addPoint(int32, double, int32&) override { return Steinberg::kResultFalse; }
+        };
+        struct Changes : Steinberg::Vst::IParameterChanges {
+            Queue queue;
+            tresult queryInterface(const Steinberg::TUID, void**) override { return Steinberg::kNoInterface; }
+            Steinberg::uint32 addRef() override { return 1; }
+            Steinberg::uint32 release() override { return 1; }
+            int32 getParameterCount() override { return 1; }
+            Steinberg::Vst::IParamValueQueue* getParameterData(int32) override { return &queue; }
+            Steinberg::Vst::IParamValueQueue* addParameterData(const Steinberg::Vst::ParamID&, int32&) override { return nullptr; }
+        };
+        struct Notes : Steinberg::Vst::IEventList {
+            bool on = true;
+            tresult queryInterface(const Steinberg::TUID, void**) override { return Steinberg::kNoInterface; }
+            Steinberg::uint32 addRef() override { return 1; }
+            Steinberg::uint32 release() override { return 1; }
+            int32 getEventCount() override { return 1; }
+            tresult getEvent(int32, Steinberg::Vst::Event& e) override {
+                std::memset(&e, 0, sizeof(e));
+                e.type = on ? Steinberg::Vst::Event::kNoteOnEvent : Steinberg::Vst::Event::kNoteOffEvent;
+                if (on) { e.noteOn.pitch = 60; e.noteOn.velocity = 0.8f; }
+                else { e.noteOff.pitch = 60; e.noteOff.velocity = 0.5f; }
+                return Steinberg::kResultOk;
+            }
+            tresult addEvent(Steinberg::Vst::Event&) override { return Steinberg::kResultOk; }
+        };
+        // Plays a note with one controller set, and returns the audio of the note and of the time after it
+        const auto play = [&](int controller, double value, std::vector<float>& held, float& levelAfter) {
+            Changes changes;
+            Notes notes;
+            proc->setProcessing(0);
+            comp->setActive(0);
+            comp->setActive(1);
+            proc->setProcessing(1);
+            held.clear();
+            changes.queue.id = idFor(controller);
+            changes.queue.value = value;
+            for (int block = 0; block < 60; ++block) {
+                data.inputParameterChanges = block == 0 ? &changes : nullptr;
+                notes.on = block == 0;
+                data.inputEvents = block == 0 || block == 20 ? &notes : nullptr;
+                proc->process(data);
+                if (block < 20) held.insert(held.end(), outL.begin(), outL.end());
+            }
+            levelAfter = 0.0f;
+            for (float s : outL) levelAfter = std::max(levelAfter, std::fabs(s));
+            changes.queue.value = controller == Steinberg::Vst::IMidiMapping::kPitchBend ? 0.5 : 0.0;
+            data.inputParameterChanges = &changes;
+            data.inputEvents = nullptr;
+            proc->process(data);
+            data.inputParameterChanges = nullptr;
+        };
+        const auto crossings = [](const std::vector<float>& audio) {
+            int count = 0;
+            for (size_t i = audio.size() / 2; i < audio.size(); ++i) count += audio[i - 1] < 0.0f && audio[i] >= 0.0f;
+            return count;
+        };
+        std::vector<float> plain, bent, pedal;
+        float afterPlain = 0.0f, afterBent = 0.0f, afterPedal = 0.0f;
+        play(129, 0.5, plain, afterPlain);
+        play(129, 1.0, bent, afterBent);
+        play(64, 1.0, pedal, afterPedal);
+        const double ratio = static_cast<double>(crossings(bent)) / std::max(1, crossings(plain));
+        std::printf("  -> bend ratio %.3f, level after release %.6f, with pedal %.6f\n", ratio, afterPlain, afterPedal);
+        expect(ratio > 1.09 && ratio < 1.16, "pitch bend raises the note by the default two semitones");
+        expect(afterPedal > 10.0f * afterPlain && afterPedal > 1e-3f, "the sustain pedal holds a released note");
+        midi->release();
+    }
+
     ctrl->release();
     proc->release();
     comp->terminate();
     comp->release();
     dlclose(handle);
-    return rms > 1e-4f && onsetVst3 >= 512 && onsetVst3 < 520;
+    return ok;
+}
+
+// Every value a parameter can display must be found again when it is typed in
+bool testValueEntry() {
+    std::printf("[TEST 3b] Typing parameter values...\n");
+    int wrong = 0;
+    for (uint32_t id = 0; id < phs::kNumParams; ++id) {
+        const int steps = phs::kParamMetadata[id].steps;
+        const int positions = steps > 0 ? steps : 20;
+        for (int i = 0; i <= positions; ++i) {
+            char before[64], after[64];
+            float found = -1.0f;
+            phs::formatParamDisplay(id, static_cast<float>(i) / positions, before, sizeof(before));
+            const bool parsed = phs::parseParamText(id, before, found);
+            phs::formatParamDisplay(id, found, after, sizeof(after));
+            if (!parsed || std::strcmp(before, after) != 0) {
+                if (wrong++ < 12) std::fprintf(stderr, "  FAIL: %s \"%s\" gives \"%s\"\n", phs::kParamMetadata[id].name, before, after);
+            }
+        }
+    }
+    std::printf("  -> %d values wrong\n", wrong);
+    return wrong == 0;
 }
 
 // 4. Test compiled AudioUnit (.component) bundle via factory function
@@ -1382,6 +1513,7 @@ int main() {
 #if defined(__APPLE__)
     // Plugin-bundle load tests use the macOS bundle layout
     ok &= testClapBundle("build/electropiano.clap/Contents/MacOS/electropiano");
+    ok &= testValueEntry();
     ok &= testVst3Bundle("build/electropiano.vst3/Contents/MacOS/electropiano");
     ok &= testAuBundle("build/electropiano.component/Contents/MacOS/electropiano");
     ok &= testLv2Bundle("build/electropiano.lv2/electropiano.dylib");

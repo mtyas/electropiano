@@ -98,6 +98,7 @@ static const TUID kIComponentIID      = INLINE_UID(0xE831FF31, 0xF2D54301, 0x928
 static const TUID kIAudioProcessorIID = INLINE_UID(0x42043F99, 0xB7DA453C, 0xA569E79D, 0x9AAEC33D);
 static const TUID kIEditControllerIID = INLINE_UID(0xDCD7BBE3, 0x7742448D, 0xA874AACC, 0x979C759E);
 static const TUID kINoteExpressionControllerIID = INLINE_UID(0xB7F8F859, 0x41234872, 0x91169581, 0x4EB84B63);
+static const TUID kIMidiMappingIID    = INLINE_UID(0xDF0FF9F7, 0x49B74669, 0xB63AB732, 0x7ADBF5E5);
 static const TUID kIPlugViewIID       = INLINE_UID(0x5BC32507, 0xD06049EA, 0xA6151B52, 0x2B755B29);
 
 class IBStream : public FUnknown {
@@ -384,7 +385,8 @@ struct ParameterInfo {
         kCanAutomate = 1 << 0,
         kIsReadOnly = 1 << 1,
         kIsWrapAround = 1 << 2,
-        kIsList = 1 << 3
+        kIsList = 1 << 3,
+        kIsHidden = 1 << 4
     };
 };
 
@@ -434,6 +436,13 @@ struct NoteExpressionTypeInfo {
     NoteExpressionValueDescription valueDesc;
     ParamID associatedParameterId;
     int32 flags; // kIsBipolar = 1
+};
+
+// Hosts do not pass MIDI controllers to a VST3 plug-in; they set the parameter named here instead
+class IMidiMapping : public FUnknown {
+public:
+    enum { kAfterTouch = 128, kPitchBend = 129 };
+    virtual tresult SMTG_API getMidiControllerAssignment(int32 busIndex, int16 channel, int16 midiControllerNumber, ParamID& id) = 0;
 };
 
 class INoteExpressionController : public FUnknown {

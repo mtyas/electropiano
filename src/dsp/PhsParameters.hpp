@@ -1,6 +1,8 @@
 #pragma once
 
 #include "PhsVersion.hpp"
+#include <cstdlib>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -611,6 +613,78 @@ inline void formatParamDisplay(uint32_t id, float n, char* out, size_t size) {
             return;
         default: std::snprintf(out, size, "%.0f%%", n * 100.0f); return;
     }
+}
+
+// The number in a displayed or typed value, with kHz and s brought to Hz and ms
+inline bool readDisplayNumber(const char* text, double& number) {
+    while (*text != 0 && std::strchr("+-.0123456789", *text) == nullptr) ++text;
+    char* end = nullptr;
+    number = std::strtod(text, &end);
+    if (end == text) return false;
+    while (*end == ' ') ++end;
+    if (*end == 'k' || *end == 'K' || ((*end == 's' || *end == 'S') && std::isalpha(static_cast<unsigned char>(end[1])) == 0))
+        number *= 1000.0;
+    return true;
+}
+
+// The reverse of formatParamDisplay, for values typed into a host: finds the setting that displays as the text
+inline bool parseParamText(uint32_t id, const char* text, float& normalized) {
+    if (id >= kNumParams) return false;
+    while (*text == ' ') ++text;
+    if (*text == 0) return false;
+    char shown[64];
+    const auto sameStart = [](const char* a, const char* b) {
+        for (; *b != 0; ++a, ++b)
+            if (std::tolower(static_cast<unsigned char>(*a)) != std::tolower(static_cast<unsigned char>(*b))) return false;
+        return true;
+    };
+    const int steps = kParamMetadata[id].steps;
+    for (int exact = 1; exact >= 0; --exact) // the whole name first, then its beginning
+        for (int i = 0; i <= steps && steps > 0; ++i) {
+            formatParamDisplay(id, static_cast<float>(i) / static_cast<float>(steps), shown, sizeof(shown));
+            if (sameStart(shown, text) && (exact == 0 || std::strlen(shown) == std::strlen(text))) {
+                normalized = static_cast<float>(i) / static_cast<float>(steps);
+                return true;
+            }
+        }
+    // Continuous controls with some or all values shown as words, such as "Glass" or "-inf dB"
+    if (steps == 0) {
+        int first = -1, last = -1;
+        for (int i = 0; i <= 1000; ++i) {
+            formatParamDisplay(id, static_cast<float>(i) / 1000.0f, shown, sizeof(shown));
+            if (std::strlen(shown) != std::strlen(text) || !sameStart(shown, text)) continue;
+            if (first < 0) first = i;
+            last = i;
+        }
+        if (first >= 0) {
+            normalized = first == 0 ? 0.0f : last == 1000 ? 1.0f : static_cast<float>((first + last) / 2) / 1000.0f;
+            return true;
+        }
+    }
+    double wanted = 0.0;
+    if (!readDisplayNumber(text, wanted)) return false;
+    formatParamDisplay(id, 1.0f, shown, sizeof(shown));
+    const size_t length = std::strlen(shown);
+    // A bare number typed for a value shown in seconds means seconds
+    if (length > 2 && std::strcmp(shown + length - 2, " s") == 0 && std::strpbrk(text, "sS") == nullptr) wanted *= 1000.0;
+    const int positions = steps > 0 ? steps : 2000;
+    double best = 1.0e30;
+    int first = 0, last = 0;
+    for (int i = 0; i <= positions; ++i) {
+        double number = 0.0;
+        formatParamDisplay(id, static_cast<float>(i) / static_cast<float>(positions), shown, sizeof(shown));
+        if (!readDisplayNumber(shown, number)) continue;
+        const double distance = std::fabs(number - wanted);
+        if (distance < best) { best = distance; first = i; }
+        if (distance <= best && (i == first || last == i - 1)) last = i;
+    }
+    if (best > 1.0e29) return false;
+    // Rounding makes several neighbouring positions display the same: take their middle
+    normalized = steps > 0 ? static_cast<float>(first) / static_cast<float>(steps)
+                           : 0.5f * static_cast<float>(first + last) / static_cast<float>(positions);
+    if (steps == 0 && first == 0) normalized = 0.0f;
+    if (steps == 0 && last == positions) normalized = 1.0f;
+    return true;
 }
 
 } // namespace phs
