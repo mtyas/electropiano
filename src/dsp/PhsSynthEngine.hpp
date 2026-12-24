@@ -6,7 +6,10 @@
 #include "PhsPresetManager.hpp"
 #include "PhsTuning.hpp"
 #include "PhsSympathetic.hpp"
+#include "PhsKeyVoicing.hpp"
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <array>
 #include <vector>
 #include <string>
@@ -114,15 +117,15 @@ public:
         }
         // Useful factory MIDI CC defaults
         paramToCc_[kParamPreampDrive].store(71, std::memory_order_relaxed); // Resonance/Drive
-        ccToParam_[71].store(static_cast<int8_t>(kParamPreampDrive), std::memory_order_relaxed);
+        ccToParam_[71].store(static_cast<int16_t>(kParamPreampDrive), std::memory_order_relaxed);
         paramToCc_[kParamPickupDistance].store(74, std::memory_order_relaxed); // Brightness/Distance
-        ccToParam_[74].store(static_cast<int8_t>(kParamPickupDistance), std::memory_order_relaxed);
+        ccToParam_[74].store(static_cast<int16_t>(kParamPickupDistance), std::memory_order_relaxed);
         paramToCc_[kParamTremoloDepth].store(91, std::memory_order_relaxed); // Effects 1
-        ccToParam_[91].store(static_cast<int8_t>(kParamTremoloDepth), std::memory_order_relaxed);
+        ccToParam_[91].store(static_cast<int16_t>(kParamTremoloDepth), std::memory_order_relaxed);
         paramToCc_[kParamChorusMix].store(93, std::memory_order_relaxed); // Chorus
-        ccToParam_[93].store(static_cast<int8_t>(kParamChorusMix), std::memory_order_relaxed);
+        ccToParam_[93].store(static_cast<int16_t>(kParamChorusMix), std::memory_order_relaxed);
         paramToCc_[kParamReverbMix].store(92, std::memory_order_relaxed); // Reverb
-        ccToParam_[92].store(static_cast<int8_t>(kParamReverbMix), std::memory_order_relaxed);
+        ccToParam_[92].store(static_cast<int16_t>(kParamReverbMix), std::memory_order_relaxed);
 
         loadPreset(0, false);
         for (uint32_t i = 0; i < kNumParams; ++i) {
@@ -138,6 +141,7 @@ public:
             v.prepare(fs_);
         }
         effects_.prepare(fs_);
+        publishCabinet();
         symp_.prepare(fs_);
         sympKeyTune_ = -1.0f;
         sustainLevel_ = 0.0f;
@@ -150,6 +154,7 @@ public:
         fadeStep_ = 1.0f / (0.004f * fs_);
         fadeGain_.fill(0.0f);
         silentSamples_ = 0;
+        pedalNoiseLeft_ = 0;
     }
 
     void reset() {
@@ -338,8 +343,61 @@ public:
     // Continuous sustain pedal (CC64 as a position, 0..1): half-way lets the dampers graze the
     // strings, as half-pedalling does on the instrument
     void setSustainLevel(float level) {
+        const float before = sustainLevel_;
         sustainLevel_ = std::clamp(level, 0.0f, 1.0f);
+        // The pedal meets its stop, or the dampers drop back
+        if ((before < 0.5f) != (sustainLevel_ < 0.5f) && targetParams_[kParamPedalNoise].load(std::memory_order_relaxed) > 0.001f) {
+            pedalNoiseDown_ = sustainLevel_ >= 0.5f;
+            pedalNoiseLeft_ = pedalNoiseLength_ = static_cast<int>((pedalNoiseDown_ ? 0.16f : 0.11f) * fs_);
+            silentSamples_ = 0;
+        }
         updateReleasedDampers();
+    }
+
+    // Per-key voicing; heard from the next note on each key
+    KeyVoicing& getKeyVoicing() { return keyVoicing_; }
+    const KeyVoicing& getKeyVoicing() const { return keyVoicing_; }
+
+    // The user's own cabinet: an impulse response in a WAV file, saved with the project. Not from
+    // the audio thread. An empty path takes it away again
+    bool loadCabinet(const std::string& path, std::string& error) {
+        if (path.empty()) { setCabinet({}); return true; }
+        auto ir = ImpulseResponse::fromFile(path, error);
+        if (!ir) return false;
+        setCabinet(std::move(ir));
+        return true;
+    }
+    void setCabinet(std::shared_ptr<const ImpulseResponse> ir) {
+        {
+            const std::lock_guard<std::mutex> hold(cabinetMutex_);
+            cabinetIr_ = std::move(ir);
+        }
+        publishCabinet();
+        cabinetGeneration_.fetch_add(1, std::memory_order_relaxed);
+    }
+    std::shared_ptr<const ImpulseResponse> getCabinet() const {
+        const std::lock_guard<std::mutex> hold(cabinetMutex_);
+        return cabinetIr_;
+    }
+    uint32_t cabinetGeneration() const { return cabinetGeneration_.load(std::memory_order_relaxed); }
+
+    // Velocity calibration: play softly and hard while it listens, then take the range it heard
+    void startVelocityLearn() {
+        velLearnLow_.store(128, std::memory_order_relaxed);
+        velLearnHigh_.store(0, std::memory_order_relaxed);
+        velLearning_.store(true, std::memory_order_release);
+    }
+    bool isLearningVelocity() const { return velLearning_.load(std::memory_order_relaxed); }
+    int learntVelocityLow() const { return velLearnLow_.load(std::memory_order_relaxed); }
+    int learntVelocityHigh() const { return velLearnHigh_.load(std::memory_order_relaxed); }
+    // False when what was played was too even to tell soft from hard
+    bool finishVelocityLearn(float& low, float& high) {
+        velLearning_.store(false, std::memory_order_relaxed);
+        const int lo = learntVelocityLow(), hi = learntVelocityHigh();
+        if (hi - lo < 20) return false;
+        low = static_cast<float>(lo) / 127.0f;
+        high = static_cast<float>(hi) / 127.0f;
+        return true;
     }
 
     // Microtuning (Scala .scl / .kbm, MIDI Tuning Standard)
@@ -350,7 +408,7 @@ public:
 
     // Host tempo for the synced LFOs, tremolo, phaser and echo
     void setTempo(float bpm) {
-        if (std::isfinite(bpm) && bpm > 0.0f) {
+        if (isFiniteValue(bpm) && bpm > 0.0f) {
             bpm_ = std::clamp(bpm, 20.0f, 400.0f);
             effects_.setTempo(bpm_);
         }
@@ -413,8 +471,8 @@ public:
             const int32_t learning = learningParamId_.load(std::memory_order_relaxed);
             if (learning >= 0 && learning < static_cast<int32_t>(kNumParams)) {
                 if (data1 != 64 && data1 != 66 && data1 != 67 && data1 != 120 && data1 != 123) {
-                    const int8_t prevParam = ccToParam_[data1].load(std::memory_order_relaxed);
-                    if (prevParam >= 0 && prevParam < static_cast<int8_t>(kNumParams)) {
+                    const int prevParam = ccToParam_[data1].load(std::memory_order_relaxed);
+                    if (prevParam >= 0 && prevParam < static_cast<int>(kNumParams)) {
                         paramToCc_[prevParam].store(-1, std::memory_order_relaxed);
                     }
                     const int8_t prevCc = paramToCc_[learning].load(std::memory_order_relaxed);
@@ -422,13 +480,13 @@ public:
                         ccToParam_[static_cast<uint8_t>(prevCc)].store(-1, std::memory_order_relaxed);
                     }
                     paramToCc_[learning].store(static_cast<int8_t>(data1), std::memory_order_relaxed);
-                    ccToParam_[data1].store(static_cast<int8_t>(learning), std::memory_order_relaxed);
+                    ccToParam_[data1].store(static_cast<int16_t>(learning), std::memory_order_relaxed);
                     learningParamId_.store(-1, std::memory_order_relaxed);
                 }
             } else {
-                const int8_t mappedParam = ccToParam_[data1].load(std::memory_order_relaxed);
-                if (mappedParam >= 0 && mappedParam < static_cast<int8_t>(kNumParams)) {
-                    setParamNormalized(mappedParam, static_cast<float>(data2) / 127.0f);
+                const int mappedParam = ccToParam_[data1].load(std::memory_order_relaxed);
+                if (mappedParam >= 0 && mappedParam < static_cast<int>(kNumParams)) {
+                    setParamNormalized(static_cast<uint32_t>(mappedParam), static_cast<float>(data2) / 127.0f);
                 }
             }
         }
@@ -469,6 +527,12 @@ public:
         const int sounding = std::clamp(midiNote + transposeSemis(targetParams_[kParamTranspose].load(std::memory_order_relaxed)), 0, 127);
         float tuningCents = 0.0f;
         if (!tuning_.centsFor(sounding, tuningCents)) return; // a key the keyboard mapping leaves out
+        if (velLearning_.load(std::memory_order_relaxed)) {
+            const int v = static_cast<int>(std::lround(velocity * 127.0f));
+            if (v < velLearnLow_.load(std::memory_order_relaxed)) velLearnLow_.store(v, std::memory_order_relaxed);
+            if (v > velLearnHigh_.load(std::memory_order_relaxed)) velLearnHigh_.store(v, std::memory_order_relaxed);
+        }
+        velocity = calibrateVelocity(velocity, targetParams_[kParamVelLow].load(std::memory_order_relaxed), targetParams_[kParamVelHigh].load(std::memory_order_relaxed));
         if (softPedal_) velocity *= 0.62f;
 
         // Modulation sources that depend on the note: refresh them before the voice reads its parameters
@@ -495,9 +559,11 @@ public:
             }
         }
 
+        const KeyValues keyValues = keyVoicing_.at(midiNote);
         const ExprValues ex = expressionFor(ch, midiNote);
         auto start = [&](PhsVoice& v, bool restrike) {
             v.setTuningCents(tuningCents);
+            v.setKeyValues(keyValues);
             v.noteOn(sounding, velocity, noteParams, ch, ex.bend, ex.pressure, ex.slide, restrike);
             v.setKey(midiNote);
         };
@@ -551,7 +617,20 @@ public:
     void setOfflineRendering(bool offline) { offline_ = offline; effects_.setOfflineRendering(offline); }
     bool isOfflineRendering() const { return offline_; }
 
-    void processBlock(float* outL, float* outR, int numSamples) {
+    // Separate outputs for hosts that ask for them; any pointer may be null
+    struct ExtraOutputs {
+        float* direct[2] = {nullptr, nullptr};     // the pickups, before pedals, amp and effects
+        float* mechanics[2] = {nullptr, nullptr};  // the action: keys, dampers, pedal
+        ExtraOutputs at(int offset) const {
+            ExtraOutputs o = *this;
+            for (float** p : {&o.direct[0], &o.direct[1], &o.mechanics[0], &o.mechanics[1]}) if (*p) *p += offset;
+            return o;
+        }
+    };
+
+    void processBlock(float* outL, float* outR, int numSamples) { processBlock(outL, outR, numSamples, ExtraOutputs{}); }
+
+    void processBlock(float* outL, float* outR, int numSamples, const ExtraOutputs& extra) {
         const ScopedFlushDenormals ftz;
         const BlockTimer timer(*this, numSamples);
         // Drain any GUI MIDI events first
@@ -563,6 +642,7 @@ public:
             r = (r + 1) & (kGuiMidiRing - 1);
         }
         guiMidiRead_.store(r, std::memory_order_release);
+        effects_.impulse().update();
 
         // Fetch target parameters
         float targets[kNumParams];
@@ -587,12 +667,13 @@ public:
         bool anyVoice = false;
         for (const auto& v : voices_) anyVoice = anyVoice || v.isActive();
         for (float g : fadeGain_) anyVoice = anyVoice || g > 0.0f;
-        anyVoice = anyVoice || symp_.isRinging();
+        anyVoice = anyVoice || symp_.isRinging() || pedalNoiseLeft_ > 0;
         if (!anyVoice && silentSamples_ >= static_cast<uint32_t>(fs_)) {
             if (numMoving > 0) for (uint32_t p = 1; p < kNumParams; ++p) smoothedParams_[p] = targets[p];
             for (int s = 0; s < numSamples; ++s) {
                 if (outL) outL[s] = 0.0f;
                 if (outR) outR[s] = 0.0f;
+                for (float* p : {extra.direct[0], extra.direct[1], extra.mechanics[0], extra.mechanics[1]}) if (p) p[s] = 0.0f;
                 analyzer_[analyzerPos_++ & (kAnalyzerSize - 1)] = 0.0f;
             }
             scope_.activeVoices = 0;
@@ -660,7 +741,7 @@ public:
 
             // The energy / hammer read-outs are only published for the block's last sample
             const bool lastSample = s == numSamples - 1;
-            float voiceSum = 0.0f, sideSum = 0.0f;
+            float voiceSum = 0.0f, sideSum = 0.0f, mechSum = 0.0f, mechSide = 0.0f;
             double sampleH = 0.0;
             double sampleDiss = 0.0;
             float newestW = 0.0f;
@@ -691,6 +772,8 @@ public:
                 const float y = v.processSample(liveParams);
                 voiceSum += y;
                 sideSum += panByNote[v.getSoundingNote() & 127] * y;
+                mechSum += v.mechanical();
+                mechSide += panByNote[v.getSoundingNote() & 127] * v.mechanical();
                 if (!v.isActive()) continue;
 
                 ++countThisSample;
@@ -725,6 +808,14 @@ public:
                 newestV = newest->getTelemetry().tipVelocity;
             }
 
+            if (pedalNoiseLeft_ > 0) {
+                const float y = pedalNoise(liveParams[kParamPedalNoise]);
+                mechSum += y;
+                voiceSum += y * liveParams[kParamMechMain];
+            }
+            if (extra.mechanics[0]) extra.mechanics[0][s] = (mechSum - mechSide) * kVoiceMixGain;
+            if (extra.mechanics[1]) extra.mechanics[1][s] = (mechSum + mechSide) * kVoiceMixGain;
+
             float left = 0.0f;
             float right = 0.0f;
             if (sympOn && symp_.isActive()) {
@@ -735,6 +826,8 @@ public:
                 voiceSum += g * symp;
                 sideSum += g * sympSide;
             }
+            if (extra.direct[0]) extra.direct[0][s] = (voiceSum - sideSum) * kVoiceMixGain;
+            if (extra.direct[1]) extra.direct[1][s] = (voiceSum + sideSum) * kVoiceMixGain;
             effects_.processStereoSample(voiceSum * kVoiceMixGain, sideSum * kVoiceMixGain, liveParams, modWheel_, left, right);
             {
                 const float level = std::fabs(left) + std::fabs(right);
@@ -822,77 +915,95 @@ public:
     uint32_t analyzerPos() const { return analyzerPos_; }
     float sampleRate() const { return fs_; }
 
-    // Binary state serialization for VST3 / CLAP / AU
+    // =========================================================================
+    // STATE
+    // 'PHSE', version, preset index, parameter count, the parameters, their MIDI controllers (one
+    // byte each), then chunks of four letters, a byte count and the bytes: TUNE (tuning), KEYS
+    // (per-key voicing), CABI (own cabinet). Unknown chunks are skipped; parameters a state does
+    // not have take their defaults. Version 7 (before 0.85) had a fixed count and only TUNE.
+    // =========================================================================
     static constexpr uint32_t kStateMagic = 0x50485345; // 'PHSE'
-    static constexpr uint32_t kStateVersion = 7;
-    struct SerializedState {
-        uint32_t magic = kStateMagic;
-        uint32_t version = kStateVersion;
-        int32_t presetIdx = 0;
-        float params[kNumParams]{};
-        int8_t midiCc[kNumParams]{};
-        uint8_t reserved[64]{};
-    };
+    static constexpr uint32_t kStateVersion = 8;
 
-    void getState(SerializedState& out) const {
-        out.magic = kStateMagic;
-        out.version = kStateVersion;
-        out.presetIdx = currentPreset_.load(std::memory_order_relaxed);
-        for (uint32_t i = 0; i < kNumParams; ++i) {
-            out.params[i] = targetParams_[i].load(std::memory_order_relaxed);
-            out.midiCc[i] = paramToCc_[i].load(std::memory_order_relaxed);
-        }
-        std::memset(out.reserved, 0, sizeof(out.reserved));
-    }
-
-    // Complete plugin state: the fixed block followed by a tuning chunk ('TUNE', byte count, text)
     std::vector<uint8_t> saveState() {
-        SerializedState st{};
-        getState(st);
-        std::vector<uint8_t> out(sizeof(st));
-        std::memcpy(out.data(), &st, sizeof(st));
-        const std::string tune = tuning_.serialize();
-        const uint32_t len = static_cast<uint32_t>(tune.size());
-        const uint8_t* lenBytes = reinterpret_cast<const uint8_t*>(&len);
-        out.insert(out.end(), {'T', 'U', 'N', 'E'});
-        out.insert(out.end(), lenBytes, lenBytes + 4);
-        out.insert(out.end(), tune.begin(), tune.end());
+        std::vector<uint8_t> out;
+        const auto put = [&out](const void* p, size_t n) { const auto* b = static_cast<const uint8_t*>(p); out.insert(out.end(), b, b + n); };
+        const uint32_t head[4] = {kStateMagic, kStateVersion, static_cast<uint32_t>(currentPreset_.load(std::memory_order_relaxed)), kNumParams};
+        put(head, sizeof(head));
+        for (uint32_t i = 0; i < kNumParams; ++i) { const float v = targetParams_[i].load(std::memory_order_relaxed); put(&v, 4); }
+        for (uint32_t i = 0; i < kNumParams; ++i) { const int8_t c = paramToCc_[i].load(std::memory_order_relaxed); put(&c, 1); }
+        const auto chunk = [&](const char* tag, const void* p, size_t n) {
+            const uint32_t length = static_cast<uint32_t>(n);
+            put(tag, 4);
+            put(&length, 4);
+            put(p, n);
+        };
+        const std::string tune = tuning_.serialize(), keys = keyVoicing_.serialize();
+        chunk("TUNE", tune.data(), tune.size());
+        if (!keys.empty()) chunk("KEYS", keys.data(), keys.size());
+        if (const auto ir = getCabinet()) {
+            const std::vector<uint8_t> bytes = ir->toBytes();
+            chunk("CABI", bytes.data(), bytes.size());
+        }
         return out;
     }
 
-    // Loads a state written by saveState(). Anything else (another format or a damaged block)
-    // is refused and the current settings stay.
+    // Loads a state written by saveState(), or by a version from 0.8x with the fixed layout.
+    // Anything else (another format or a damaged block) is refused and the current settings stay.
     bool setState(const void* data, size_t size) {
-        if (!data || size < sizeof(SerializedState)) return false;
-        SerializedState st;
-        std::memcpy(&st, data, sizeof(st));
-        if (st.magic != kStateMagic || st.version != kStateVersion) return false;
+        if (!data || size < 16) return false;
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        uint32_t head[4];
+        std::memcpy(head, bytes, sizeof(head));
+        if (head[0] != kStateMagic) return false;
+        uint32_t count;
+        size_t at, end; // where the parameters start, and the chunks
+        if (head[1] == kStateVersion) {
+            count = head[3];
+            at = 16;
+            if (count == 0 || count > 4096) return false;
+            end = at + count * 5u;
+        } else if (head[1] == 7) {
+            count = kNumParamsV7;
+            at = 12;
+            end = at + count * 5u + 64u; // 64 reserved bytes
+        } else {
+            return false;
+        }
+        if (size < end) return false;
 
-        currentPreset_.store(std::clamp(st.presetIdx, 0, presetManager_.getPresetCount() - 1), std::memory_order_relaxed);
+        currentPreset_.store(std::clamp(static_cast<int>(head[2]), 0, presetManager_.getPresetCount() - 1), std::memory_order_relaxed);
+        for (auto& c : ccToParam_) c.store(-1, std::memory_order_relaxed);
         for (uint32_t i = 0; i < kNumParams; ++i) {
-            const float v = std::isfinite(st.params[i]) ? std::clamp(st.params[i], 0.0f, 1.0f) : kParamMetadata[i].defaultValue;
-            targetParams_[i].store(v, std::memory_order_relaxed);
+            float v = kParamMetadata[i].defaultValue;
+            int8_t cc = -1;
+            if (i < count) {
+                std::memcpy(&v, bytes + at + 4u * i, 4);
+                std::memcpy(&cc, bytes + at + 4u * count + i, 1);
+            }
+            targetParams_[i].store(isFiniteValue(v) ? std::clamp(v, 0.0f, 1.0f) : kParamMetadata[i].defaultValue, std::memory_order_relaxed);
+            paramToCc_[i].store(cc, std::memory_order_relaxed);
+            if (cc >= 0) ccToParam_[static_cast<uint8_t>(cc)].store(static_cast<int16_t>(i), std::memory_order_relaxed);
         }
         snapRequested_.store(true, std::memory_order_release);
 
-        for (int i = 0; i < 128; ++i) ccToParam_[i].store(-1, std::memory_order_relaxed);
-        for (uint32_t i = 0; i < kNumParams; ++i) {
-            const int8_t c = st.midiCc[i];
-            paramToCc_[i].store(c, std::memory_order_relaxed);
-            if (c >= 0) ccToParam_[static_cast<uint8_t>(c)].store(static_cast<int8_t>(i), std::memory_order_relaxed);
-        }
-
-        // Tuning chunk; a state without one plays in equal temperament
-        bool tuned = false;
-        if (size >= sizeof(SerializedState) + 8) {
-            const auto* chunk = static_cast<const uint8_t*>(data) + sizeof(SerializedState);
-            uint32_t len = 0;
-            std::memcpy(&len, chunk + 4, 4);
-            if (std::memcmp(chunk, "TUNE", 4) == 0 && sizeof(SerializedState) + 8 + len <= size) {
-                tuned = tuning_.deserialize(std::string(reinterpret_cast<const char*>(chunk + 8), len));
-            }
+        // What a state does not mention goes back to its beginning
+        bool tuned = false, voiced = false;
+        std::shared_ptr<const ImpulseResponse> cabinet;
+        for (at = end; at + 8 <= size;) {
+            uint32_t length = 0;
+            std::memcpy(&length, bytes + at + 4, 4);
+            const uint8_t* body = bytes + at + 8;
+            if (length > size - at - 8) break;
+            const std::string text(reinterpret_cast<const char*>(body), length);
+            if (std::memcmp(bytes + at, "TUNE", 4) == 0) tuned = tuning_.deserialize(text);
+            else if (std::memcmp(bytes + at, "KEYS", 4) == 0) { keyVoicing_.deserialize(text); voiced = true; }
+            else if (std::memcmp(bytes + at, "CABI", 4) == 0) cabinet = ImpulseResponse::fromBytes(body, length);
+            at += 8u + length;
         }
         if (!tuned) tuning_.resetToEqual();
+        if (!voiced) keyVoicing_.resetAll();
+        if (cabinet || getCabinet()) setCabinet(std::move(cabinet));
         return true;
     }
 
@@ -914,6 +1025,23 @@ private:
         }
     };
     float cpuLoad_ = 0.0f;
+
+    // Prepares the cabinet for the current sample rate and hands it to the audio thread
+    void publishCabinet() {
+        const auto ir = getCabinet();
+        effects_.impulse().publish(ir ? ConvolverKernel::make(*ir, fs_) : nullptr);
+    }
+
+    // Down: a soft thud and the whole harp breathing. Up: the dampers dropping back together
+    float pedalNoise(float level) {
+        const float t = static_cast<float>(pedalNoiseLength_ - pedalNoiseLeft_) / fs_;
+        const float left = static_cast<float>(pedalNoiseLeft_) / static_cast<float>(pedalNoiseLength_);
+        --pedalNoiseLeft_;
+        const float white = nextRandom() * 2.0f - 1.0f;
+        pedalNoiseLow_ += (pedalNoiseDown_ ? 0.055f : 0.11f) * (white - pedalNoiseLow_);
+        const float thud = std::exp(-t / 0.018f) * std::sin(kTwoPi * (pedalNoiseDown_ ? 68.0f : 95.0f) * t);
+        return level * left * ((pedalNoiseDown_ ? 0.16f : 0.22f) * thud + 0.10f * left * pedalNoiseLow_);
+    }
 
     // How far the dampers of released keys may close: the sustain pedal's position (fully up =
     // 0 .. half-pedal .. fully down = 1), or 0 for notes the sostenuto holds
@@ -1100,7 +1228,7 @@ private:
     // MIDI Learn
     std::atomic<int32_t> learningParamId_{-1};
     std::array<std::atomic<int8_t>, kNumParams> paramToCc_{};
-    std::array<std::atomic<int8_t>, 128> ccToParam_{};
+    std::array<std::atomic<int16_t>, 128> ccToParam_{}; // parameter ids pass 127
 
     std::array<PhsVoice, kMaxVoices> voices_{};
     static constexpr int kFadeVoices = 4;
@@ -1113,6 +1241,15 @@ private:
     bool sostenutoDown_ = false, softPedal_ = false;
     bool offline_ = false;
     TuningTable tuning_;
+    KeyVoicing keyVoicing_;
+    mutable std::mutex cabinetMutex_; // never taken on the audio thread
+    std::shared_ptr<const ImpulseResponse> cabinetIr_;
+    std::atomic<uint32_t> cabinetGeneration_{0};
+    std::atomic<bool> velLearning_{false};
+    std::atomic<int> velLearnLow_{128}, velLearnHigh_{0};
+    int pedalNoiseLeft_ = 0, pedalNoiseLength_ = 1;
+    bool pedalNoiseDown_ = true;
+    float pedalNoiseLow_ = 0.0f;
     SympatheticBank symp_;
     float sympKeyTune_ = -1.0f;
     uint32_t sympTuningGen_ = 0;

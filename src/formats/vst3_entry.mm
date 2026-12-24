@@ -11,6 +11,7 @@
 #include "../dsp/PhsSynthEngine.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -217,9 +218,11 @@ private:
 };
 
 // Combined Single-Component VST3 Instrument implementing IComponent, IAudioProcessor, and IEditController
-class PhsVst3Component : public IComponent, public IAudioProcessor, public IEditController, public INoteExpressionController {
+class PhsVst3Component : public IComponent, public IAudioProcessor, public IEditController, public INoteExpressionController, public IMidiMapping {
 public:
-    PhsVst3Component() = default;
+    PhsVst3Component() {
+        for (int i = 0; i < kNumMidiParams; ++i) midiValues_[i].store(midiParamDefault(i), std::memory_order_relaxed);
+    }
     virtual ~PhsVst3Component() {
         if (componentHandler_) {
             componentHandler_->release();
@@ -248,6 +251,11 @@ public:
         if (iidEqual(_iid, kINoteExpressionControllerIID)) {
             addRef();
             *obj = static_cast<INoteExpressionController*>(this);
+            return kResultOk;
+        }
+        if (iidEqual(_iid, kIMidiMappingIID)) {
+            addRef();
+            *obj = static_cast<IMidiMapping*>(this);
             return kResultOk;
         }
         *obj = nullptr;
@@ -287,21 +295,22 @@ public:
     tresult SMTG_API setIoMode(IoMode) override { return kResultOk; }
 
     int32 SMTG_API getBusCount(MediaType type, BusDirection dir) override {
-        if (type == kAudio && dir == kOutput) return 1;
+        if (type == kAudio && dir == kOutput) return kNumOutputs;
         if (type == kEvent && dir == kInput) return 1;
         return 0;
     }
 
     tresult SMTG_API getBusInfo(MediaType type, BusDirection dir, int32 index, BusInfo& bus) override {
-        if (index != 0) return kInvalidArgument;
+        if (index < 0 || index >= getBusCount(type, dir)) return kInvalidArgument;
         std::memset(&bus, 0, sizeof(bus));
         if (type == kAudio && dir == kOutput) {
             bus.mediaType = kAudio;
             bus.direction = kOutput;
             bus.channelCount = 2;
-            copyAsciiToUtf16(bus.name, "Stereo Out", 128);
-            bus.busType = kMain;
-            bus.flags = BusInfo::kDefaultActive;
+            static const char* names[kNumOutputs] = {"Stereo Out", "Direct (before the amp)", "Mechanics"};
+            copyAsciiToUtf16(bus.name, names[index], 128);
+            bus.busType = index == 0 ? kMain : kAux;
+            bus.flags = index == 0 ? BusInfo::kDefaultActive : 0;
             return kResultOk;
         }
         if (type == kEvent && dir == kInput) {
@@ -320,8 +329,8 @@ public:
         return kNotImplemented;
     }
 
-    tresult SMTG_API activateBus(MediaType, BusDirection, int32 index, TBool) override {
-        return (index == 0) ? kResultOk : kInvalidArgument;
+    tresult SMTG_API activateBus(MediaType type, BusDirection dir, int32 index, TBool) override {
+        return (index >= 0 && index < getBusCount(type, dir)) ? kResultOk : kInvalidArgument;
     }
 
     tresult SMTG_API setActive(TBool state) override {
@@ -355,15 +364,15 @@ public:
     tresult SMTG_API setBusArrangements(SpeakerArrangement* inputs, int32 numIns,
                                         SpeakerArrangement* outputs, int32 numOuts) override {
         (void)inputs;
-        if (numIns != 0 || numOuts != 1 || !outputs) return kResultFalse;
-        if (outputs[0] != kSpeakerArrStereo && outputs[0] != kSpeakerArrMono) return kResultFalse;
-        outArr_ = outputs[0];
+        if (numIns != 0 || numOuts < 1 || numOuts > kNumOutputs || !outputs) return kResultFalse;
+        for (int32 i = 0; i < numOuts; ++i) if (outputs[i] != kSpeakerArrStereo && outputs[i] != kSpeakerArrMono) return kResultFalse;
+        for (int32 i = 0; i < numOuts; ++i) outArr_[i] = outputs[i];
         return kResultTrue;
     }
 
     tresult SMTG_API getBusArrangement(BusDirection dir, int32 index, SpeakerArrangement& arr) override {
-        if (dir == kOutput && index == 0) {
-            arr = outArr_;
+        if (dir == kOutput && index >= 0 && index < kNumOutputs) {
+            arr = outArr_[index];
             return kResultOk;
         }
         return kInvalidArgument;
@@ -418,6 +427,10 @@ public:
     void applyTimedEvent(const TimedEvent& e) {
         switch (e.kind) {
             case TimedEvent::Param:
+                if (isMidiParam(e.id)) {
+                    applyMidiParam(static_cast<int>(e.id - kFirstMidiParam), e.value);
+                    break;
+                }
                 engine_.setParamNormalized(e.id, static_cast<float>(e.value));
                 break;
             case TimedEvent::NoteOn:
@@ -439,6 +452,50 @@ public:
                 engine_.setNotePressure(e.pitch, static_cast<float>(e.value));
                 break;
         }
+    }
+
+    // --- MIDI controllers ---
+    // A VST3 host turns pedals, wheels and other controllers into changes of the hidden parameters below.
+    // The ones that MPE needs per channel (bend, pressure, CC 74) have one parameter for each channel; the
+    // other controllers act on the whole instrument and share one for all channels.
+    static constexpr ParamID kFirstMidiParam = 0x4D494400;
+    static constexpr int kNumControllers = 120; // 120-127 are channel-mode messages
+    static constexpr int kSlideController = 74;
+    static constexpr int kFirstBend = kNumControllers, kFirstPressure = kFirstBend + 16, kFirstSlide = kFirstPressure + 16;
+    static constexpr int kNumMidiParams = kFirstSlide + 16;
+
+    static bool isMidiParam(ParamID id) { return id >= kFirstMidiParam && id < kFirstMidiParam + kNumMidiParams; }
+    static double midiParamDefault(int index) {
+        const bool centred = (index >= kFirstBend && index < kFirstPressure) || index >= kFirstSlide;
+        return centred ? 0.5 : 0.0;
+    }
+
+    void applyMidiParam(int index, double value) {
+        value = std::clamp(value, 0.0, 1.0);
+        midiValues_[index].store(value, std::memory_order_relaxed);
+        const auto data = static_cast<uint8_t>(std::lround(value * 127.0));
+        if (index < kNumControllers) {
+            engine_.handleMidiEvent(0xB0, static_cast<uint8_t>(index), data);
+        } else if (index < kFirstPressure) {
+            const int bend = std::clamp(static_cast<int>(std::lround(value * 16383.0)), 0, 16383); // 0.5 gives 8192, the centre
+            engine_.handleMidiEvent(static_cast<uint8_t>(0xE0 | (index - kFirstBend)), bend & 0x7F, static_cast<uint8_t>(bend >> 7));
+        } else if (index < kFirstSlide) {
+            engine_.handleMidiEvent(static_cast<uint8_t>(0xD0 | (index - kFirstPressure)), data, 0);
+        } else {
+            engine_.handleMidiEvent(static_cast<uint8_t>(0xB0 | (index - kFirstSlide)), kSlideController, data);
+        }
+    }
+
+    tresult SMTG_API getMidiControllerAssignment(int32 busIndex, int16 channel, int16 controller, ParamID& id) override {
+        if (busIndex != 0 || channel < 0 || channel > 15 || controller < 0) return kResultFalse;
+        int index = 0;
+        if (controller == kPitchBend) index = kFirstBend + channel;
+        else if (controller == kAfterTouch) index = kFirstPressure + channel;
+        else if (controller == kSlideController) index = kFirstSlide + channel;
+        else if (controller < kNumControllers) index = controller;
+        else return kResultFalse;
+        id = kFirstMidiParam + static_cast<ParamID>(index);
+        return kResultOk;
     }
 
     tresult SMTG_API process(ProcessData& data) override {
@@ -533,13 +590,19 @@ public:
             outL = data.outputs[0].channelBuffers32[0];
             outR = (data.outputs[0].numChannels > 1) ? data.outputs[0].channelBuffers32[1] : outL;
         }
+        // The separate outputs, where the host has connected them
+        phs::PhsSynthEngine::ExtraOutputs extra;
+        for (int32 b = 1; b < std::min(data.numOutputs, kNumOutputs); ++b) {
+            if (!data.outputs || !data.outputs[b].channelBuffers32) continue;
+            float** to = b == 1 ? extra.direct : extra.mechanics;
+            for (int32 c = 0; c < std::min<int32>(2, data.outputs[b].numChannels); ++c) to[c] = data.outputs[b].channelBuffers32[c];
+        }
         int idx = 0;
         int32 cur = 0;
         while (cur < numSamples) {
             while (idx < numTimed_ && timed_[idx].offset <= cur) applyTimedEvent(timed_[idx++]);
             const int32 next = idx < numTimed_ ? timed_[idx].offset : numSamples;
-            if (outL) engine_.processBlock(outL + cur, outR + cur, next - cur);
-            else engine_.processBlock(nullptr, nullptr, next - cur);
+            engine_.processBlock(outL ? outL + cur : nullptr, outR ? outR + cur : nullptr, next - cur, extra.at(cur));
             cur = next;
         }
         while (idx < numTimed_) applyTimedEvent(timed_[idx++]);
@@ -548,6 +611,7 @@ public:
             // While idle the engine writes exact zeros, so downstream processing can be skipped
             data.outputs[0].silenceFlags = engine_.isIdle() ? ((1ull << data.outputs[0].numChannels) - 1) : 0;
         }
+        for (int32 b = 1; b < data.numOutputs && data.outputs; ++b) data.outputs[b].silenceFlags = engine_.isIdle() ? ((1ull << data.outputs[b].numChannels) - 1) : 0;
         return kResultOk;
     }
 
@@ -591,12 +655,27 @@ public:
     }
 
     int32 SMTG_API getParameterCount() override {
-        return static_cast<int32>(phs::kNumParams);
+        return static_cast<int32>(phs::kNumParams) + kNumMidiParams;
     }
 
     tresult SMTG_API getParameterInfo(int32 paramIndex, ParameterInfo& info) override {
-        if (paramIndex < 0 || paramIndex >= static_cast<int32>(phs::kNumParams)) {
+        if (paramIndex < 0 || paramIndex >= static_cast<int32>(phs::kNumParams) + kNumMidiParams) {
             return kInvalidArgument;
+        }
+        if (paramIndex >= static_cast<int32>(phs::kNumParams)) {
+            const int index = paramIndex - static_cast<int32>(phs::kNumParams);
+            char name[48];
+            if (index < kNumControllers) std::snprintf(name, sizeof(name), "MIDI CC %d", index);
+            else if (index < kFirstPressure) std::snprintf(name, sizeof(name), "MIDI CC Pitch Bend Ch %d", index - kFirstBend + 1);
+            else if (index < kFirstSlide) std::snprintf(name, sizeof(name), "MIDI CC Pressure Ch %d", index - kFirstPressure + 1);
+            else std::snprintf(name, sizeof(name), "MIDI CC %d Ch %d", kSlideController, index - kFirstSlide + 1);
+            std::memset(&info, 0, sizeof(info));
+            info.id = kFirstMidiParam + static_cast<ParamID>(index);
+            copyAsciiToUtf16(info.title, name, 128);
+            copyAsciiToUtf16(info.shortTitle, name, 128);
+            info.defaultNormalizedValue = midiParamDefault(index);
+            info.flags = ParameterInfo::kIsHidden;
+            return kResultOk;
         }
         const auto& meta = phs::kParamMetadata[paramIndex];
         std::memset(&info, 0, sizeof(info));
@@ -628,7 +707,9 @@ public:
             ++i;
         }
         ascii[i] = '\0';
-        valueNormalized = std::clamp(std::atof(ascii) / 100.0, 0.0, 1.0);
+        float parsed = 0.0f;
+        if (!phs::parseParamText(id, ascii, parsed)) return kResultFalse;
+        valueNormalized = parsed;
         return kResultOk;
     }
 
@@ -641,10 +722,15 @@ public:
     }
 
     ParamValue SMTG_API getParamNormalized(ParamID id) override {
+        if (isMidiParam(id)) return midiValues_[id - kFirstMidiParam].load(std::memory_order_relaxed);
         return static_cast<ParamValue>(engine_.getParamNormalized(id));
     }
 
     tresult SMTG_API setParamNormalized(ParamID id, ParamValue value) override {
+        if (isMidiParam(id)) { // for display only: the audio side receives it through process()
+            midiValues_[id - kFirstMidiParam].store(value, std::memory_order_relaxed);
+            return kResultOk;
+        }
         if (id >= phs::kNumParams) return kInvalidArgument;
         engine_.setParamNormalized(id, static_cast<float>(value));
         return kResultOk;
@@ -670,7 +756,9 @@ private:
     phs::PhsSynthEngine engine_{};
     TimedEvent timed_[kMaxTimedEvents];
     int numTimed_ = 0;
-    SpeakerArrangement outArr_ = kSpeakerArrStereo;
+    std::atomic<double> midiValues_[kNumMidiParams];
+    static constexpr int32 kNumOutputs = 3;
+    SpeakerArrangement outArr_[kNumOutputs] = {kSpeakerArrStereo, kSpeakerArrStereo, kSpeakerArrStereo};
     IComponentHandler* componentHandler_ = nullptr;
 };
 

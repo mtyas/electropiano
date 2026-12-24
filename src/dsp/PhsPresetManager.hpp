@@ -20,7 +20,8 @@ enum class PresetCategory : int {
     Wurlitzer,
     DynoMod80s,
     AmbientFX,
-    User
+    User,
+    OtherKeyboards // after User: the numbers are in users' preset files
 };
 
 inline const char* getCategoryName(PresetCategory cat) {
@@ -31,6 +32,7 @@ inline const char* getCategoryName(PresetCategory cat) {
         case PresetCategory::DynoMod80s: return "Dyno & Mod 80s";
         case PresetCategory::AmbientFX: return "Ambient & FX";
         case PresetCategory::User: return "User Presets";
+        case PresetCategory::OtherKeyboards: return "Clavinet, Grand & Pianet";
     }
     return "General";
 }
@@ -195,6 +197,57 @@ inline std::vector<PresetItem> buildFactoryPresets() {
             "Dull top, small speaker, wobbly short echo and chorus.", I::Wurli200A,
             {{kParamTrebleBoost, 0.30f}, {kParamCabinet, 0.95f}, {kParamDelayMix, 0.22f}, {kParamDelayTime, 0.35f},
              {kParamDelayFeedback, 0.30f}, {kParamChorusMix, 0.35f}, {kParamPreampDrive, 0.52f}}),
+
+        // --- Rhodes, the later years ---
+        makeFactoryPreset("1980 Stage Mk II", C::RhodesVintage,
+            "Harder tips and plastic keys: tighter and brighter than a Mk I, with a slow phaser.", I::MkI,
+            {{kParamEra, 0.5f}, {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.38f}, {kParamCabinet, 0.40f}, {kParamPhaserMix, 0.35f},
+             {kParamPhaserRate, 0.12f}, {kParamReverbMix, 0.16f}}),
+        makeFactoryPreset("1984 Mk V", C::RhodesVintage,
+            "The last Fender-era Rhodes: a longer hammer throw, a big clean bass and a quiet action.", I::MkI,
+            {{kParamEra, 1.0f}, {kParamTremoloDepth, 0.22f}, {kParamPreampDrive, 0.28f}, {kParamCabinet, 0.30f}, {kParamReverbMix, 0.20f},
+             {kParamMasterVolume, 0.68f}}),
+
+        // --- Clavinet ---
+        makeFactoryPreset("Clavinet D6 Funk", C::OtherKeyboards,
+            "Both pickups out of phase, Brilliant and Treble open, straight into a small amp.", I::MkI,
+            {{kParamKeyboard, 1.0f / 3.0f}, {kParamClavPickups, 1.0f}, {kParamClavTone, 0.5f}, {kParamMute, 0.12f}, {kParamTremoloDepth, 0.0f},
+             {kParamPreampDrive, 0.38f}, {kParamCabType, 3.0f / 9.0f}, {kParamCabRoom, 0.10f}, {kParamReverbMix, 0.05f}, {kParamKeyNoise, 0.35f}}),
+        makeFactoryPreset("Clavinet Auto-Wah", C::OtherKeyboards,
+            "The neck pickup into an envelope filter that opens with your touch.", I::MkI,
+            {{kParamKeyboard, 1.0f / 3.0f}, {kParamClavPickups, 0.0f}, {kParamWahAmount, 0.80f}, {kParamWahSens, 0.42f}, {kParamWahReso, 0.65f},
+             {kParamMute, 0.08f}, {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.45f}, {kParamReverbMix, 0.05f}}),
+        makeFactoryPreset("Muted Clav Clicks", C::OtherKeyboards,
+            "The mute slider most of the way over: short, woody and tight.", I::MkI,
+            {{kParamKeyboard, 1.0f / 3.0f}, {kParamClavPickups, 1.0f / 3.0f}, {kParamMute, 0.62f}, {kParamTremoloDepth, 0.0f}, {kParamKeyNoise, 0.45f},
+             {kParamDelayMix, 0.18f}, {kParamDelayTime, 0.42f}, {kParamReverbMix, 0.12f}, {kParamMasterVolume, 0.95f}}),
+        makeFactoryPreset("Clav Fuzz Riff", C::OtherKeyboards,
+            "A Clavinet through a fuzz box and a closed cabinet, as loud as a guitar.", I::MkI,
+            {{kParamKeyboard, 1.0f / 3.0f}, {kParamClavPickups, 2.0f / 3.0f}, {kParamPedalType, 2.0f / 3.0f}, {kParamPedalAmount, 0.45f},
+             {kParamPedalTone, 0.55f}, {kParamCabType, 4.0f / 9.0f}, {kParamTremoloDepth, 0.0f}, {kParamReverbMix, 0.10f}}),
+
+        // --- Electric grand ---
+        makeFactoryPreset("Electric Grand 1976", C::OtherKeyboards,
+            "Leather hammers on short strings, piezos under the bridge, a touch of the built-in tremolo.", I::MkI,
+            {{kParamKeyboard, 2.0f / 3.0f}, {kParamTremoloDepth, 0.12f}, {kParamPreampDrive, 0.18f}, {kParamTineDecay, 0.65f}, {kParamReverbMix, 0.14f}}),
+        makeFactoryPreset("80s Grand & Chorus", C::OtherKeyboards,
+            "The electric grand on every ballad of 1982: wide chorus, a hall, compressed.", I::MkI,
+            {{kParamKeyboard, 2.0f / 3.0f}, {kParamTineBell, 0.68f}, {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.15f}, {kParamChorusMix, 0.55f},
+             {kParamReverbMix, 0.32f}, {kParamReverbDecay, 0.60f}, {kParamCompAmount, 0.6f}, {kParamCompThresh, 0.45f}, {kParamStereoSpread, 0.35f}}),
+        makeFactoryPreset("Grand on the Edge", C::OtherKeyboards,
+            "An overdrive pedal pushing a twin: the electric grand as a rock instrument.", I::MkI,
+            {{kParamKeyboard, 2.0f / 3.0f}, {kParamPedalType, 1.0f / 3.0f}, {kParamPedalAmount, 0.42f}, {kParamPedalTone, 0.60f}, {kParamCabType, 2.0f / 9.0f},
+             {kParamTremoloDepth, 0.0f}, {kParamReverbMix, 0.12f}}),
+
+        // --- Pianet ---
+        makeFactoryPreset("Pianet T", C::OtherKeyboards,
+            "Sticky pads plucking reeds: soft, round and even, with a little spring behind it.", I::MkI,
+            {{kParamKeyboard, 1.0f}, {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.30f}, {kParamReverbType, 1.0f / 3.0f}, {kParamReverbMix, 0.16f},
+             {kParamMasterVolume, 0.95f}}),
+        makeFactoryPreset("Pianet N Growl", C::OtherKeyboards,
+            "A brighter pickup, driven, with the tremolo of the sixties singles.", I::MkI,
+            {{kParamKeyboard, 1.0f}, {kParamTineBell, 0.95f}, {kParamTremoloDepth, 0.45f}, {kParamTremoloRate, 0.55f}, {kParamPreampDrive, 0.60f},
+             {kParamCabType, 3.0f / 9.0f}, {kParamReverbMix, 0.10f}}),
     };
 }
 
@@ -382,7 +435,7 @@ private:
                 outItem.name = val;
             } else if (key == "Category") {
                 int catId = std::atoi(val.c_str());
-                outItem.category = (catId >= 0 && catId <= 5) ? static_cast<PresetCategory>(catId) : PresetCategory::User;
+                outItem.category = (catId >= 0 && catId <= 6) ? static_cast<PresetCategory>(catId) : PresetCategory::User;
             } else if (key == "Author") {
                 outItem.author = val;
             } else if (key == "Description") {

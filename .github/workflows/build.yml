@@ -23,7 +23,8 @@ jobs:
         run: echo "PHS_VERSION=$(sed -n 's/^#define PHS_VERSION_STRING "\(.*\)"/\1/p' src/dsp/PhsVersion.hpp)" >> "$GITHUB_ENV"
 
       - name: Build and test (universal)
-        run: make test ARCHS="arm64;x86_64"
+        shell: bash
+        run: .github/scripts/run.sh make test ARCHS="arm64;x86_64"
 
       - name: Package
         run: |
@@ -33,6 +34,10 @@ jobs:
           cp README.md LICENSE dist/
           cp docs/MANUAL.md dist/MANUAL.md
           cd dist && ditto -c -k --sequesterRsrc . ../electropiano-v${{ env.PHS_VERSION }}-macOS-Universal.zip
+
+      - name: Validate plugins (pluginval, clap-validator)
+        shell: bash
+        run: .github/scripts/validate-plugins.sh dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -67,9 +72,10 @@ jobs:
             grep -E "error [A-Z]+[0-9]+|fatal error" build.log | sed -E 's/ \[[^]]*\]$//' | sort -u | head -40 | sed 's/^/::error::/'; exit 1; fi
 
       - name: Test
+        shell: bash
         run: |
-          ./build/Release/test_wurli_port.exe
-          ./build/Release/test_phs_piano.exe
+          .github/scripts/run.sh ./build/Release/test_wurli_port.exe
+          .github/scripts/run.sh ./build/Release/test_phs_piano.exe
 
       - name: Package
         shell: bash
@@ -82,6 +88,10 @@ jobs:
           cp README.md LICENSE dist/
           cp docs/MANUAL.md dist/MANUAL.md
           cd dist && 7z a ../electropiano-v${{ env.PHS_VERSION }}-Windows-x64.zip *
+
+      - name: Validate plugins (pluginval, clap-validator)
+        shell: bash
+        run: .github/scripts/validate-plugins.sh dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -116,9 +126,10 @@ jobs:
             grep -E "error:" build.log | sort -u | head -40 | sed 's/^/::error::/'; exit 1; }
 
       - name: Test
+        shell: bash
         run: |
-          ./build/test_wurli_port
-          ./build/test_phs_piano
+          .github/scripts/run.sh ./build/test_wurli_port
+          .github/scripts/run.sh ./build/test_phs_piano
 
       - name: Package
         run: |
@@ -129,6 +140,10 @@ jobs:
           cp README.md LICENSE dist/
           cp docs/MANUAL.md dist/MANUAL.md
           tar -czf electropiano-v${{ env.PHS_VERSION }}-Linux-x64.tar.gz -C dist .
+
+      - name: Validate plugins (pluginval, clap-validator)
+        shell: bash
+        run: .github/scripts/validate-plugins.sh dist
 
       - uses: actions/upload-artifact@v4
         with:

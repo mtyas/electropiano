@@ -1,6 +1,8 @@
 #pragma once
 
 #include "PhsVersion.hpp"
+#include <cstdlib>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -128,8 +130,29 @@ enum ParamID : uint32_t {
     kParamEasyDrive,           // Cleaner <-> dirtier
     kParamEasyMod,             // Scales the modulation matrix and the modulation effects (0 = none, centre = as set, max = double)
 
+    // --- Other keyboards, instrument years and the technician's bench ---
+    kParamKeyboard,            // 0 Tine / reed (the stages above), 1 Clavinet, 2 Electric grand, 3 Pianet
+    kParamEra,                 // Rhodes years: 0 Mk I, 1 Mk II, 2 Mk V
+    kParamClavPickups,         // Clavinet pickup rockers: neck, bridge, both in phase, both out of phase
+    kParamClavTone,            // Clavinet filter rockers: open, Brilliant, Treble, Medium, Soft
+    kParamMute,                // Felt against the strings (the D6's mute slider, palm muting on a grand)
+    kParamPedalType,           // Stomp box before the amp: 0 Off, 1 Overdrive, 2 Fuzz, 3 Wah pedal
+    kParamPedalAmount,         // Drive, or the wah pedal's position
+    kParamPedalTone,           // Tone, or the wah's resonance
+    kParamPedalLevel,          // Output level (centre = 0 dB)
+    kParamCabIrOn,             // Use the loaded impulse response instead of the cabinet
+    kParamDamperNoise,         // Damper felt landing (centre = as the instrument)
+    kParamPedalNoise,          // Sustain pedal thud and whoosh
+    kParamMechMain,            // How much of the action noise reaches the amp (the separate output always has it)
+    kParamVelLow,              // Velocity calibration: what the keyboard sends for the softest touch
+    kParamVelHigh,             //                       and for the hardest
+
     kNumParams
 };
+static constexpr uint32_t kNumParamsV7 = kParamKeyboard; // parameters in states written before 0.85
+
+enum KeyboardKind { kInstStages = 0, kInstClavinet, kInstGrand, kInstPianet };
+enum PedalKind { kPedalOff = 0, kPedalOverdrive, kPedalFuzz, kPedalWah };
 
 // Voice units (the suitcase chain's level) per pickup volt. Reed + electrostatic pickup
 // voices are scaled by this, and the 200A amp divides it back out, so that chain runs
@@ -288,6 +311,21 @@ static constexpr std::array<ParamInfo, kNumParams> kParamMetadata = {{
     {kParamEasyTone,         "Easy Tone",      "EzTone",   "",    "Easy",       0.50f, 0},
     {kParamEasyDrive,        "Easy Drive",     "EzDrive",  "",    "Easy",       0.50f, 0},
     {kParamEasyMod,          "Easy Mod",       "EzMod",    "",    "Easy",       0.50f, 0},
+    {kParamKeyboard,         "Keyboard",       "Keybd",    "",    "Instrument", 0.00f, 3},
+    {kParamEra,              "Rhodes Years",   "Years",    "",    "Instrument", 0.00f, 2},
+    {kParamClavPickups,      "Clav Pickups",   "ClavPU",   "",    "Instrument", 0.00f, 3},
+    {kParamClavTone,         "Clav Rockers",   "ClavTone", "",    "Instrument", 0.00f, 4},
+    {kParamMute,             "Mute",           "Mute",     "%",   "Resonator",  0.00f, 0},
+    {kParamPedalType,        "Pedal",          "Pedal",    "",    "Pedal",      0.00f, 3},
+    {kParamPedalAmount,      "Pedal Drive",    "PdDrive",  "%",   "Pedal",      0.40f, 0},
+    {kParamPedalTone,        "Pedal Tone",     "PdTone",   "%",   "Pedal",      0.50f, 0},
+    {kParamPedalLevel,       "Pedal Level",    "PdLevel",  "dB",  "Pedal",      0.50f, 0},
+    {kParamCabIrOn,          "Own Cabinet",    "OwnCab",   "",    "Amp",        1.00f, 1},
+    {kParamDamperNoise,      "Damper Noise",   "DampNs",   "%",   "Mechanics",  0.50f, 0},
+    {kParamPedalNoise,       "Pedal Noise",    "PedNs",    "%",   "Mechanics",  0.00f, 0},
+    {kParamMechMain,         "Action to Amp",  "ActAmp",   "%",   "Mechanics",  1.00f, 0},
+    {kParamVelLow,           "Velocity Low",   "VelLow",   "",    "Expression", 0.00f, 0},
+    {kParamVelHigh,          "Velocity High",  "VelHigh",  "",    "Expression", 1.00f, 0},
 }};
 
 // -----------------------------------------------------------------------------
@@ -442,6 +480,14 @@ static constexpr uint32_t kEqFreqId[4]  = {kParamEqB1Freq, kParamEqB2Freq, kPara
 static constexpr uint32_t kEqGainId[4]  = {kParamEqB1Gain, kParamEqB2Gain, kParamEqGain, kParamEqB4Gain};
 static constexpr uint32_t kEqQId[4]     = {kParamEqB1Q, kParamEqB2Q, kParamEqB3Q, kParamEqB4Q};
 static constexpr uint32_t kEqShelfId[4] = {kParamEqB1Shelf, 0xFFFFFFFFu, 0xFFFFFFFFu, kParamEqB4Shelf};
+inline float pedalLevelGain(float n) { return std::pow(10.0f, (n - 0.5f) * 36.0f * 0.05f); }  // -18 .. +18 dB
+inline float wahPedalHz(float n) { return 380.0f * std::pow(6.0f, n); }               // heel .. toe
+// A controller that never sends 1 or 127 still reaches the whole range of the hammer
+inline float calibrateVelocity(float v, float low, float high) {
+    if (low <= 0.0f && high >= 1.0f) return v;
+    const float span = std::max(0.05f, high - low);
+    return std::clamp(0.01f + 0.99f * (v - low) / span, 0.01f, 1.0f);
+}
 inline int qualityOversample(float norm) { return 1 << stepIndex(norm, 2); }          // 1x, 2x, 4x
 
 // Tempo sync divisions: step 0 = free running, otherwise the length in quarter-note beats
@@ -490,6 +536,15 @@ inline void formatParamDisplay(uint32_t id, float n, char* out, size_t size) {
             std::snprintf(out, size, "%s", names[stepIndex(n, 3)]);
             return;
         }
+        case kParamKeyboard: { static const char* k[4] = {"Tine / Reed", "Clavinet", "Electric Grand", "Pianet"}; std::snprintf(out, size, "%s", k[stepIndex(n, 3)]); return; }
+        case kParamEra: { static const char* k[3] = {"Mk I", "Mk II", "Mk V"}; std::snprintf(out, size, "%s", k[stepIndex(n, 2)]); return; }
+        case kParamClavPickups: { static const char* k[4] = {"Neck", "Bridge", "Both", "Out of Phase"}; std::snprintf(out, size, "%s", k[stepIndex(n, 3)]); return; }
+        case kParamClavTone: { static const char* k[5] = {"Open", "Brilliant", "Treble", "Medium", "Soft"}; std::snprintf(out, size, "%s", k[stepIndex(n, 4)]); return; }
+        case kParamPedalType: { static const char* k[4] = {"Off", "Overdrive", "Fuzz", "Wah Pedal"}; std::snprintf(out, size, "%s", k[stepIndex(n, 3)]); return; }
+        case kParamPedalLevel: std::snprintf(out, size, "%+.1f dB", (n - 0.5f) * 36.0f); return;
+        case kParamCabIrOn: std::snprintf(out, size, "%s", switchOn(n) ? "On" : "Off"); return;
+        case kParamDamperNoise: std::snprintf(out, size, "%.0f%%", n * 200.0f); return;
+        case kParamVelLow: case kParamVelHigh: std::snprintf(out, size, "%.0f", n * 127.0f); return;
         case kParamResonator: std::snprintf(out, size, "%s", stepIndex(n, 1) ? "Reed" : "Tine"); return;
         case kParamPickupType: std::snprintf(out, size, "%s", stepIndex(n, 1) ? "Electrostatic" : "Magnetic"); return;
         case kParamAmpType: std::snprintf(out, size, "%s", stepIndex(n, 1) ? "200A" : "Suitcase"); return;
@@ -611,6 +666,78 @@ inline void formatParamDisplay(uint32_t id, float n, char* out, size_t size) {
             return;
         default: std::snprintf(out, size, "%.0f%%", n * 100.0f); return;
     }
+}
+
+// The number in a displayed or typed value, with kHz and s brought to Hz and ms
+inline bool readDisplayNumber(const char* text, double& number) {
+    while (*text != 0 && std::strchr("+-.0123456789", *text) == nullptr) ++text;
+    char* end = nullptr;
+    number = std::strtod(text, &end);
+    if (end == text) return false;
+    while (*end == ' ') ++end;
+    if (*end == 'k' || *end == 'K' || ((*end == 's' || *end == 'S') && std::isalpha(static_cast<unsigned char>(end[1])) == 0))
+        number *= 1000.0;
+    return true;
+}
+
+// The reverse of formatParamDisplay, for values typed into a host: finds the setting that displays as the text
+inline bool parseParamText(uint32_t id, const char* text, float& normalized) {
+    if (id >= kNumParams) return false;
+    while (*text == ' ') ++text;
+    if (*text == 0) return false;
+    char shown[64];
+    const auto sameStart = [](const char* a, const char* b) {
+        for (; *b != 0; ++a, ++b)
+            if (std::tolower(static_cast<unsigned char>(*a)) != std::tolower(static_cast<unsigned char>(*b))) return false;
+        return true;
+    };
+    const int steps = kParamMetadata[id].steps;
+    for (int exact = 1; exact >= 0; --exact) // the whole name first, then its beginning
+        for (int i = 0; i <= steps && steps > 0; ++i) {
+            formatParamDisplay(id, static_cast<float>(i) / static_cast<float>(steps), shown, sizeof(shown));
+            if (sameStart(shown, text) && (exact == 0 || std::strlen(shown) == std::strlen(text))) {
+                normalized = static_cast<float>(i) / static_cast<float>(steps);
+                return true;
+            }
+        }
+    // Continuous controls with some or all values shown as words, such as "Glass" or "-inf dB"
+    if (steps == 0) {
+        int first = -1, last = -1;
+        for (int i = 0; i <= 1000; ++i) {
+            formatParamDisplay(id, static_cast<float>(i) / 1000.0f, shown, sizeof(shown));
+            if (std::strlen(shown) != std::strlen(text) || !sameStart(shown, text)) continue;
+            if (first < 0) first = i;
+            last = i;
+        }
+        if (first >= 0) {
+            normalized = first == 0 ? 0.0f : last == 1000 ? 1.0f : static_cast<float>((first + last) / 2) / 1000.0f;
+            return true;
+        }
+    }
+    double wanted = 0.0;
+    if (!readDisplayNumber(text, wanted)) return false;
+    formatParamDisplay(id, 1.0f, shown, sizeof(shown));
+    const size_t length = std::strlen(shown);
+    // A bare number typed for a value shown in seconds means seconds
+    if (length > 2 && std::strcmp(shown + length - 2, " s") == 0 && std::strpbrk(text, "sS") == nullptr) wanted *= 1000.0;
+    const int positions = steps > 0 ? steps : 2000;
+    double best = 1.0e30;
+    int first = 0, last = 0;
+    for (int i = 0; i <= positions; ++i) {
+        double number = 0.0;
+        formatParamDisplay(id, static_cast<float>(i) / static_cast<float>(positions), shown, sizeof(shown));
+        if (!readDisplayNumber(shown, number)) continue;
+        const double distance = std::fabs(number - wanted);
+        if (distance < best) { best = distance; first = i; }
+        if (distance <= best && (i == first || last == i - 1)) last = i;
+    }
+    if (best > 1.0e29) return false;
+    // Rounding makes several neighbouring positions display the same: take their middle
+    normalized = steps > 0 ? static_cast<float>(first) / static_cast<float>(steps)
+                           : 0.5f * static_cast<float>(first + last) / static_cast<float>(positions);
+    if (steps == 0 && first == 0) normalized = 0.0f;
+    if (steps == 0 && last == positions) normalized = 1.0f;
+    return true;
 }
 
 } // namespace phs

@@ -103,6 +103,10 @@ constexpr int kKbNumKeys = 49;
 constexpr int kKbNumNaturals = 29;
 constexpr bool kIsBlackKey[12] = {false, true, false, true, false, false, true, false, true, false, true, false};
 
+// The preset browser's tabs; the eighth is the favourites
+constexpr PresetCategory kTabCategory[7] = {PresetCategory::All, PresetCategory::RhodesVintage, PresetCategory::Wurlitzer, PresetCategory::DynoMod80s,
+                                             PresetCategory::AmbientFX, PresetCategory::OtherKeyboards, PresetCategory::User};
+
 enum MenuAction { kMenuLearn, kMenuForget, kMenuReset };
 enum Icon { kIconNone, kIconUndo, kIconRedo, kIconInfo };
 
@@ -253,6 +257,7 @@ Editor::Stages Editor::stages() const {
         s.reed = stepIndex(engine_->getParamNormalized(kParamResonator), 1) == 1;
         s.electrostatic = stepIndex(engine_->getParamNormalized(kParamPickupType), 1) == 1;
         s.amp200A = stepIndex(engine_->getParamNormalized(kParamAmpType), 1) == 1;
+        s.keyboard = stepIndex(engine_->getParamNormalized(kParamKeyboard), 3);
     }
     return s;
 }
@@ -267,6 +272,10 @@ void Editor::sendMidi(uint8_t status, uint8_t d1, uint8_t d2) {
 }
 
 const char* Editor::panelTitle(PanelKind kind, const Stages& c) const {
+    if (c.keyboard != kInstStages && kind == PanelKind::Resonator) {
+        return c.keyboard == kInstClavinet ? "CLAVINET: STRINGS & TANGENTS" : c.keyboard == kInstGrand ? "ELECTRIC GRAND: STRINGS & HAMMERS" : "PIANET: REEDS & STICKY PADS";
+    }
+    if (c.keyboard != kInstStages && kind == PanelKind::Pickup) return "TONE";
     switch (kind) {
         case PanelKind::Resonator: return c.reed ? "REED & HAMMER" : "TINE & HAMMER";
         case PanelKind::Pickup: return c.electrostatic ? "ELECTROSTATIC PICKUP & TONE" : "MAGNETIC PICKUP & TONE";
@@ -282,7 +291,17 @@ const char* Editor::panelTitle(PanelKind kind, const Stages& c) const {
 }
 
 bool Editor::knobInactive(uint32_t id, const Stages& s) const {
-    if (s.reed && id == kParamStrikePosition) return true;
+    if (s.keyboard != kInstStages) {
+        switch (id) {
+            case kParamPickupDistance: case kParamPickupSymmetry: case kParamPickupResonance: return true;
+            case kParamStrikePosition: case kParamToneBarCoupling: if (s.keyboard != kInstGrand) return true; break;
+            case kParamHammerHardness: if (s.keyboard == kInstPianet) return true; break;
+            default: break;
+        }
+    } else if (s.reed && id == kParamStrikePosition) {
+        return true;
+    }
+    if (s.keyboard != kInstStages && id == kParamEra) return true;
     // A tempo-synced LFO follows the host, so its free rate knob is parked
     if (engine_ && id == kParamLfo1Rate) return stepIndex(engine_->getParamNormalized(kParamLfo1Sync), 7) != 0;
     if (engine_ && id == kParamLfo2Rate) return stepIndex(engine_->getParamNormalized(kParamLfo2Sync), 7) != 0;
@@ -290,7 +309,20 @@ bool Editor::knobInactive(uint32_t id, const Stages& s) const {
 }
 
 const char* Editor::knobLabel(uint32_t id, const Stages& c) const {
+    if (c.keyboard != kInstStages) {
+        if (id == kParamHammerHysteresis) return "Damper";
+        if (id == kParamTineBell) return "Brightness";
+        if (id == kParamToneBarCoupling) return "Detune";
+    }
     switch (id) {
+        case kParamPedalAmount: return engine_ && stepIndex(engine_->getParamNormalized(kParamPedalType), 3) == kPedalWah ? "Position" : "Drive";
+        case kParamPedalTone: return engine_ && stepIndex(engine_->getParamNormalized(kParamPedalType), 3) == kPedalWah ? "Resonance" : "Tone";
+        case kParamPedalLevel: return "Level";
+        case kParamDamperNoise: return "Dampers";
+        case kParamPedalNoise: return "Pedal";
+        case kParamMechMain: return "To Amp";
+        case kParamVelLow: return "Softest";
+        case kParamVelHigh: return "Hardest";
         case kParamLfo1Rate: case kParamLfo2Rate: return "Rate";
         case kParamEqB1Freq: case kParamEqB2Freq: case kParamEqFreq: case kParamEqB4Freq: return "Freq";
         case kParamEqB1Gain: case kParamEqB2Gain: case kParamEqGain: case kParamEqB4Gain: return "Gain";
@@ -356,7 +388,7 @@ std::string Editor::valueText(uint32_t id, float norm, const Stages& c) const {
     }
     switch (id) {
         case kParamTineDecay:
-            if (c.reed) { std::snprintf(buf, sizeof(buf), "x%.2f", std::pow(2.0f, (norm - 0.65f) * 4.0f)); return buf; }
+            if (c.reed || c.keyboard != kInstStages) { std::snprintf(buf, sizeof(buf), "x%.2f", std::pow(2.0f, (norm - 0.65f) * 4.0f)); return buf; }
             break;
         case kParamPickupDistance:
             if (c.electrostatic) { std::snprintf(buf, sizeof(buf), "x%.2f", electrostaticSwingScale(norm)); return buf; }
@@ -499,12 +531,14 @@ void Editor::drawHeader(Canvas& c) {
     c.fillRect({0, top - 50.0f, static_cast<float>(kEditorWidth), 50.0f}, kHeaderBg);
     c.fillRect({0, top - 50.0f, static_cast<float>(kEditorWidth), 1.0f}, kHairline);
 
-    const int currentModel = engine_ ? stepIndex(engine_->getParamNormalized(kParamModelType), 3) : 0;
+    const int keyboard = stages().keyboard;
+    const int currentModel = keyboard != kInstStages ? -2 : engine_ ? stepIndex(engine_->getParamNormalized(kParamModelType), 3) : 0;
     c.drawText("electropiano", 16.0f, top - 31.0f, kBrand, kTextPrimary);
     const float brandW = c.textWidth("electropiano", kBrand);
     c.drawText("by mtyas", 16.0f + brandW + 6.0f, top - 27.0f, kBrandBy, kAccent);
     char modelBuf[48];
-    formatParamDisplay(kParamModelType, currentModel / 3.0f, modelBuf, sizeof(modelBuf));
+    if (keyboard != kInstStages) formatParamDisplay(kParamKeyboard, static_cast<float>(keyboard) / 3.0f, modelBuf, sizeof(modelBuf));
+    else formatParamDisplay(kParamModelType, static_cast<float>(currentModel) / 3.0f, modelBuf, sizeof(modelBuf));
     std::string modelName = modelBuf;
     for (auto& ch : modelName) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     c.drawText(modelName, 16.0f, top - 43.0f, kModelName, kTextMuted);
@@ -570,7 +604,8 @@ void Editor::drawStageStrip(Canvas& c) {
         c.fillRoundRect(both, 6.0f, kInsetBg);
         c.strokeRoundRect(both, 6.0f, kPanelBorder, 1.0f);
         for (int k = 0; k < 2; ++k) {
-            const bool on = (k == 1) == selected[g];
+            // The other keyboards bring their own strings and pickups
+            const bool on = (k == 1) == selected[g] && (g == 2 || s.keyboard == kInstStages);
             if (on) c.fillRoundRect(stageRects_[g][k].inset(3.0f, 3.0f), 4.0f, kAccent);
             drawCentered(c, options[g][k], stageRects_[g][k], on ? kStripOptionOn : kStripOption, on ? kHeaderBg : kTextMuted);
         }
@@ -816,13 +851,13 @@ void Editor::drawPresetBrowser(Canvas& c) {
         }
     }
 
-    const char* cats[7] = {"All", "Rhodes", "Wurlitzer", "Dyno/Bells", "Hybrid/Fx", "User", "Favourites"};
+    const char* cats[8] = {"All", "Rhodes", "Wurlitzer", "Dyno/Bells", "Hybrid/Fx", "Clav/Grand", "User", "Favourites"};
     const Rect tabs{m.x + 20.0f, m.maxY() - 86.0f, 560.0f, 28.0f};
     c.fillRoundRect(tabs, 6.0f, kInsetBg);
-    const float tw = tabs.w / 7.0f;
-    for (int i = 0; i < 7; ++i) {
+    const float tw = tabs.w / 8.0f;
+    for (int i = 0; i < 8; ++i) {
         tabRects_[i] = {tabs.x + i * tw, tabs.y, tw, tabs.h};
-        const bool on = i == 6 ? favoritesOnly_ : (!favoritesOnly_ && static_cast<int>(category_) == i);
+        const bool on = i == 7 ? favoritesOnly_ : (!favoritesOnly_ && category_ == kTabCategory[i]);
         if (on) c.fillRoundRect(tabRects_[i].inset(3.0f, 3.0f), 4.0f, kAccent);
         drawCentered(c, cats[i], tabRects_[i], on ? kSegmentOn : kSegment, on ? kHeaderBg : kTextMuted);
     }
@@ -1009,10 +1044,10 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
 
     if (browserOpen_) {
         if (browserClose_.contains(x, y) || !browserRect_.contains(x, y)) { browserOpen_ = false; return; }
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 8; ++i) {
             if (!tabRects_[i].contains(x, y)) continue;
-            favoritesOnly_ = i == 6;
-            if (i < 6) category_ = static_cast<PresetCategory>(i);
+            favoritesOnly_ = i == 7;
+            if (i < 7) category_ = kTabCategory[i];
             listScroll_ = 0;
             return;
         }
@@ -1049,6 +1084,7 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
     for (int i = 0; i < 4; ++i) {
         if (modelButtons_[i].contains(x, y)) {
             if (engine_) engine_->pushUndoState("Instrument");
+            setParam(kParamKeyboard, 0.0f);
             setParam(kParamModelType, i / 3.0f);
             const bool reed = i == 2, electrostatic = i == 2 || i == 3;
             setParam(kParamResonator, reed ? 1.0f : 0.0f);
@@ -1062,6 +1098,7 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
             if (stageRects_[g][k].contains(x, y)) {
                 const uint32_t ids[3] = {kParamResonator, kParamPickupType, kParamAmpType};
                 if (engine_) engine_->pushUndoState("Stage");
+                if (g < 2 && stages().keyboard != kInstStages) setParam(kParamKeyboard, 0.0f);
                 setParam(ids[g], static_cast<float>(k));
                 return;
             }
@@ -1109,6 +1146,8 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
         return;
     }
     if (page_ == kPagePlay && mouseDownPlay(x, y)) return;
+    if (page_ == kPageKeys && mouseDownKeys(x, y, fine)) return;
+    if (page_ == kPageSpace && mouseDownSpace(x, y)) return;
 
     if (pedal_.contains(x, y)) {
         sendMidi(0xB0, 64, (engine_ && engine_->isSustainActive()) ? 0 : 127);
@@ -1148,6 +1187,10 @@ void Editor::beginKnobDrag(uint32_t pid, float y, bool fine) {
 }
 
 void Editor::mouseDrag(float x, float y) {
+    if (painting_) {
+        paintKeys(x, y);
+        return;
+    }
     if (tuneDragPc_ >= 0) {
         setCustomTuningFromY(tuneDragPc_, y);
         return;
@@ -1181,6 +1224,7 @@ void Editor::mouseUp(float, float) {
     draggedSlider_ = -1;
     eqDragBand_ = -1;
     tuneDragPc_ = -1;
+    painting_ = false;
     if (heldNote_ >= 0) {
         sendMidi(0x80, static_cast<uint8_t>(heldNote_), 0);
         heldNote_ = -1;
@@ -1366,6 +1410,9 @@ uint64_t Editor::stateHash() const {
         mixIn(static_cast<uint64_t>(page_));
         mixIn(listOpen_);
         mixIn(engine_->getTuning().generation());
+        mixIn(engine_->getKeyVoicing().generation());
+        mixIn(engine_->cabinetGeneration());
+        if (engine_->isLearningVelocity()) mixIn(static_cast<uint64_t>(engine_->learntVelocityLow() * 256 + engine_->learntVelocityHigh() + 1));
         mixIn(std::hash<std::string>()(search_));
         mixIn(favoritesOnly_ * 2 + abSlot_);
         for (const auto& p : engine_->getPresetManager().getPresets()) mixIn(p.isFavorite);
@@ -1592,6 +1639,7 @@ uint32_t Editor::effectSwitchFor(uint32_t id) {
 }
 
 bool Editor::effectOff(uint32_t id) const {
+    if (engine_ && (id == kParamPedalAmount || id == kParamPedalTone || id == kParamPedalLevel)) return stepIndex(engine_->getParamNormalized(kParamPedalType), 3) == kPedalOff;
     const uint32_t sw = effectSwitchFor(id);
     return sw < kNumParams && engine_ && !switchOn(engine_->getParamNormalized(sw));
 }
@@ -1605,7 +1653,9 @@ void Editor::drawLabFx(Canvas& c, const Rect& area) {
         std::vector<std::pair<const char*, uint32_t>> steppers;
         const char* help;
     };
-    const Module modules[3] = {
+    const Module modules[4] = {
+        {"PEDAL", kNumParams, {kParamPedalAmount, kParamPedalTone, kParamPedalLevel}, {{"PEDAL", kParamPedalType}},
+         "A stomp box straight after the instrument. Put Position on an expression pedal for the wah."},
         {"ENVELOPE FILTER", kParamWahOn, {kParamWahAmount, kParamWahSens, kParamWahFreq, kParamWahReso, kParamWahRelease},
          {{"MODE", kParamWahMode}, {"DIRECTION", kParamWahDir}},
          "Play harder to sweep the filter. Freq is where it rests, Release how fast it falls back."},
@@ -1616,26 +1666,28 @@ void Editor::drawLabFx(Canvas& c, const Rect& area) {
          {{"MODE", kParamChorusMode}},
          "Short delays flange, long ones double. Width spreads the wet signal."},
     };
-    const float gap = 8.0f, ch = (area.h - 2.0f * gap) / 3.0f;
+    const float gap = 8.0f, ch = (area.h - 3.0f * gap) / 4.0f;
     const float r = 19.0f, cellH = 32.0f + 2.0f * (r + kArcInset);
-    for (int m = 0; m < 3; ++m) {
+    for (int m = 0; m < 4; ++m) {
         const Module& mod = modules[m];
         const Rect card{area.x, area.maxY() - (m + 1) * ch - m * gap, area.w, ch};
         drawCard(c, card, mod.title);
-        addToggle(c, {card.maxX() - 12.0f - 44.0f, card.maxY() - 25.0f, 44.0f, 18.0f}, mod.onId);
-        const bool on = engine_ ? switchOn(engine_->getParamNormalized(mod.onId)) : true;
-        const float side = 196.0f, kw = card.w - side - 16.0f;
+        const bool hasSwitch = mod.onId < kNumParams; // the pedal's own list has Off
+        if (hasSwitch) addToggle(c, {card.maxX() - 12.0f - 44.0f, card.maxY() - 25.0f, 44.0f, 18.0f}, mod.onId);
+        const bool on = !hasSwitch || !engine_ || switchOn(engine_->getParamNormalized(mod.onId));
+        const float side = 250.0f, kw = card.w - side - 16.0f;
         const float cw = std::min(108.0f, kw / static_cast<float>(mod.knobs.size()));
         for (size_t i = 0; i < mod.knobs.size(); ++i) {
-            modKnobs_.push_back({mod.knobs[i], {card.x + 12.0f + cw * i, card.y + 22.0f, cw, cellH}, r, mod.knobs[i] == kParamPhaserFeedback});
+            modKnobs_.push_back({mod.knobs[i], {card.x + 12.0f + cw * i, card.y + 7.0f, cw, cellH}, r, mod.knobs[i] == kParamPhaserFeedback || mod.knobs[i] == kParamPedalLevel});
         }
         const float sx = card.maxX() - side;
         for (size_t k = 0; k < mod.steppers.size(); ++k) {
-            const float cy = card.maxY() - 50.0f - 52.0f * k;
-            c.drawText(mod.steppers[k].first, sx, cy, kPanelTitle, kTextDim);
-            addStepper(c, {sx, cy - 30.0f, side - 16.0f, 26.0f}, mod.steppers[k].second, on);
+            const float cy = card.maxY() - 60.0f - 34.0f * k;
+            c.drawText(mod.steppers[k].first, sx, cy + 8.0f, kPanelTitle, kTextDim);
+            addStepper(c, {sx + 88.0f, cy, side - 104.0f, 26.0f}, mod.steppers[k].second, on);
         }
-        c.drawText(ellipsize(c, mod.help, kw, kLinkSub), card.x + 20.0f, card.y + 9.0f, kLinkSub, kTextDim);
+        const float hx = card.x + 34.0f + c.textWidth(mod.title, kPanelTitle);
+        c.drawText(ellipsize(c, mod.help, card.maxX() - 70.0f - hx, kLinkSub), hx, card.maxY() - 21.5f, kLinkSub, kTextDim);
     }
 }
 
@@ -1739,12 +1791,12 @@ void Editor::drawMeter(Canvas& c, const Rect& r, float level, bool reverse) {
 }
 
 // =============================================================================
-// PAGES: Sound (the instrument panels), Modulation, Macros, FX, Space, EQ, Dynamics, Play.
+// PAGES: Sound (the instrument panels), Modulation, Macros, FX, Space, EQ, Dynamics, Keys, Play.
 // Every page fills the same 868 x 502 area under the page bar, so the header, signal
 // chain, keyboard and output meters stay put and the plugin reads as one instrument.
 // =============================================================================
 void Editor::drawPageBar(Canvas& c) {
-    static const char* names[kNumPages] = {"SOUND", "MOD", "MACROS", "FX", "SPACE", "EQ", "DYNAMICS", "PLAY"};
+    static const char* names[kNumPages] = {"SOUND", "MOD", "MACROS", "FX", "SPACE", "EQ", "DYNAMICS", "KEYS", "PLAY"};
     const float* widths = kPageTabWidths;
     float x = 16.0f;
     const float y = pageBarY_, h = 30.0f;
@@ -1794,6 +1846,7 @@ void Editor::drawPage(Canvas& c) {
         case kPageSpace: drawLabSpace(c, area); break;
         case kPageEq: drawLabEq(c, area); break;
         case kPageDynamics: drawLabDynamics(c, area); break;
+        case kPageKeys: drawLabKeys(c, area); break;
         case kPagePlay: drawLabPlay(c, area); break;
         default: break;
     }
@@ -1990,10 +2043,39 @@ void Editor::drawLabSpace(Canvas& c, const Rect& area) {
     drawCard(c, cab, "CABINET & MICROPHONE");
     const int type = engine_ ? stepIndex(engine_->getParamNormalized(kParamCabType), 9) : 0;
     c.drawText("Cabinet", cab.x + 18.0f, cab.maxY() - 56.0f, kKnobLabel, kTextMuted);
-    addStepper(c, {cab.x + 80.0f, cab.maxY() - 62.0f, 250.0f, 26.0f}, kParamCabType);
+    const auto ir = engine_ ? engine_->getCabinet() : nullptr;
+    const bool own = ir && switchOn(engine_->getParamNormalized(kParamCabIrOn));
+    addStepper(c, {cab.x + 80.0f, cab.maxY() - 62.0f, 236.0f, 26.0f}, kParamCabType, !own);
+    irLoad_ = {cab.x + 328.0f, cab.maxY() - 62.0f, 132.0f, 26.0f};
+    irRemove_ = {irLoad_.maxX() + 8.0f, irLoad_.y, 78.0f, 26.0f};
+    modalButton(c, irLoad_, "Load your own...", false, static_cast<bool>(host_.chooseImpulseFile));
+    modalButton(c, irRemove_, "Remove", false, ir != nullptr);
+    if (ir) addToggle(c, {cab.maxX() - 12.0f - 86.0f, cab.maxY() - 25.0f, 86.0f, 18.0f}, kParamCabIrOn, "OWN CABINET");
     const Rect plot{cab.x + 14.0f, cab.y + 118.0f, cab.w - 28.0f, cab.h - 62.0f - 118.0f - 16.0f};
     drawCurveGrid(c, plot, -24.0f, 18.0f, 6.0f);
-    if (type == 0) {
+    if (!irError_.empty()) c.drawText(ellipsize(c, irError_, plot.w - 20.0f, kLinkSub), plot.x + 10.0f, plot.maxY() - 16.0f, kLinkSub, kAccent);
+    if (own) {
+        // The response of the loaded file, with its broad level at 0 dB
+        if (irCurveFor_ != engine_->cabinetGeneration()) {
+            irCurveFor_ = engine_->cabinetGeneration();
+            double energy = 1.0e-12;
+            for (float v : ir->samples) energy += static_cast<double>(v) * v;
+            for (int i = 0; i <= 240; ++i) {
+                const double w = 6.283185307179586 * 20.0 * std::pow(1000.0, i / 240.0) / ir->sampleRate;
+                const std::complex<double> step(std::cos(w), -std::sin(w));
+                std::complex<double> turn(1.0, 0.0), sum(0.0, 0.0);
+                for (float v : ir->samples) { sum += static_cast<double>(v) * turn; turn *= step; }
+                irCurve_[i] = w < 3.14159 ? static_cast<float>(10.0 * std::log10(std::norm(sum) / energy + 1.0e-9)) : -90.0f;
+            }
+        }
+        for (int i = 1; i <= 240; ++i) {
+            const auto at = [&](int k) { return plot.y + plot.h * (std::clamp(irCurve_[k], -24.0f, 18.0f) + 24.0f) / 42.0f; };
+            c.strokeLine(plot.x + plot.w * static_cast<float>(i - 1) / 240.0f, at(i - 1), plot.x + plot.w * static_cast<float>(i) / 240.0f, at(i), kAccent, 2.0f);
+        }
+        char length[32];
+        std::snprintf(length, sizeof(length), "   %.0f ms", 1000.0 * static_cast<double>(ir->samples.size()) / ir->sampleRate);
+        c.drawText(ellipsize(c, ir->name, 300.0f, kKnobLabel) + length, plot.x + 34.0f, plot.y + 18.0f, kKnobLabel, kTextPrimary);
+    } else if (type == 0) {
         drawCentered(c, "Speaker (200A): OpenWurli's speaker model. The Cabinet knob sets its character.", plot, kAboutBody, kTextDim);
     } else {
         const float mic = engine_->getParamNormalized(kParamCabMic), dist = engine_->getParamNormalized(kParamCabDistance);
@@ -2310,6 +2392,166 @@ bool Editor::mouseDownList(float x, float y) {
     }
     listOpen_ = false;
     return true;
+}
+
+// ---- Space page buttons: the user's own cabinet ---------------------------------------------
+bool Editor::mouseDownSpace(float x, float y) {
+    if (!engine_) return false;
+    if (irLoad_.contains(x, y) && host_.chooseImpulseFile) {
+        const std::string path = host_.chooseImpulseFile();
+        if (path.empty()) return true;
+        irError_.clear();
+        std::string why;
+        if (engine_->loadCabinet(path, why)) setParam(kParamCabIrOn, 1.0f);
+        else irError_ = "Could not use that file: " + why;
+        return true;
+    }
+    if (irRemove_.contains(x, y) && engine_->getCabinet()) {
+        std::string ignored;
+        engine_->loadCabinet("", ignored);
+        irError_.clear();
+        return true;
+    }
+    return false;
+}
+
+// ---- Keys: which keyboard, how it is played, and every key's own voicing --------------------
+void Editor::drawLabKeys(Canvas& c, const Rect& area) {
+    auto caption = [&](const char* s, float x, float y) { c.drawText(s, x, y, kPanelTitle, kTextDim); };
+    const int keyboard = stages().keyboard;
+    const bool clav = keyboard == kInstClavinet;
+
+    const Rect inst{area.x, area.maxY() - 196.0f, 430.0f, 196.0f};
+    drawCard(c, inst, "KEYBOARD");
+    const struct { const char* label; uint32_t id; bool enabled; } rows[4] = {
+        {"INSTRUMENT", kParamKeyboard, true},
+        {"RHODES YEARS", kParamEra, keyboard == kInstStages && !stages().reed},
+        {"CLAV PICKUPS", kParamClavPickups, clav},
+        {"CLAV ROCKERS", kParamClavTone, clav}};
+    for (int i = 0; i < 4; ++i) {
+        const float y = inst.maxY() - 62.0f - 38.0f * static_cast<float>(i);
+        caption(rows[i].label, inst.x + 18.0f, y + 8.0f);
+        addStepper(c, {inst.x + 124.0f, y, 180.0f, 26.0f}, rows[i].id, rows[i].enabled);
+    }
+    modKnobs_.push_back({kParamMute, {inst.x + 318.0f, inst.y + 48.0f, 100.0f, 89.0f}, 23.0f, false});
+
+    const Rect touch{area.x + 438.0f, inst.y, area.w - 438.0f, inst.h};
+    drawCard(c, touch, "TOUCH & ACTION");
+    const bool learning = engine_ && engine_->isLearningVelocity();
+    velLearn_ = {touch.x + 18.0f, touch.maxY() - 62.0f, 150.0f, 26.0f};
+    modalButton(c, velLearn_, learning ? "Done" : "Learn my keyboard", learning);
+    std::string note = velMessage_;
+    if (learning) {
+        note = "Play one note as softly as you can, then as hard as you can.";
+        if (engine_->learntVelocityHigh() > 0) note += "  Heard " + std::to_string(engine_->learntVelocityLow()) + " to " + std::to_string(engine_->learntVelocityHigh()) + ".";
+    } else if (note.empty()) {
+        note = "Fits the hammers to what your keyboard sends, soft to hard.";
+    }
+    {
+        float ty = velLearn_.maxY() - 12.0f;
+        for (const auto& line : wrap(c, note, touch.maxX() - velLearn_.maxX() - 28.0f, kLinkSub)) {
+            c.drawText(line, velLearn_.maxX() + 14.0f, ty, kLinkSub, learning ? kTextPrimary : kTextDim);
+            ty -= c.lineHeight(kLinkSub) + 1.0f;
+        }
+    }
+    const uint32_t ids[6] = {kParamVelLow, kParamVelHigh, kParamKeyNoise, kParamDamperNoise, kParamPedalNoise, kParamMechMain};
+    const float kw = (touch.w - 16.0f) / 6.0f;
+    for (int i = 0; i < 6; ++i) modKnobs_.push_back({ids[i], {touch.x + 8.0f + kw * static_cast<float>(i), touch.y + 26.0f, kw, 81.0f}, 19.0f, false});
+    c.drawText("The action has an output of its own too (VST3, CLAP): To Amp 0 % leaves it only there.", touch.x + 18.0f, touch.y + 9.0f, kLinkSub, kTextDim);
+
+    // Every key by itself
+    const Rect bench{area.x, area.y, area.w, area.h - inst.h - 8.0f};
+    drawCard(c, bench, "KEY BY KEY");
+    static const char* names[4] = {"Level", "Tuning", "Decay", "Tone"};
+    for (int i = 0; i < 4; ++i) {
+        keyTabs_[i] = {bench.x + 130.0f + 78.0f * static_cast<float>(i), bench.maxY() - 32.0f, 74.0f, 24.0f};
+        const bool on = keyField_ == i;
+        c.fillRoundRect(keyTabs_[i], 5.0f, on ? kAccent : kInsetBg);
+        c.strokeRoundRect(keyTabs_[i], 5.0f, on ? kAccent : kPanelBorder, 1.0f);
+        drawCentered(c, names[i], keyTabs_[i], on ? kSegmentOn : kSegment, on ? kHeaderBg : kTextMuted);
+    }
+    keyReset_ = {bench.maxX() - 118.0f, bench.maxY() - 32.0f, 104.0f, 24.0f};
+    modalButton(c, keyReset_, "Reset this row", false);
+    keyPlot_ = {bench.x + 14.0f, bench.y + 28.0f, bench.w - 28.0f, bench.h - 28.0f - 42.0f};
+    c.fillRoundRect(keyPlot_, 6.0f, kInsetBg);
+    c.strokeRoundRect(keyPlot_, 6.0f, kPanelBorder, 1.0f);
+    constexpr int kFirst = KeyVoicing::kLow, kCount = KeyVoicing::kHigh - KeyVoicing::kLow + 1;
+    const float bw = keyPlot_.w / static_cast<float>(kCount), mid = keyPlot_.midY(), span = keyPlot_.h * 0.5f - 10.0f;
+    c.fillRect({keyPlot_.x + 1.0f, mid - 0.5f, keyPlot_.w - 2.0f, 1.0f}, kTextDim.withAlpha(0.7f));
+    for (int i = 0; i < kCount; ++i) {
+        const int n = kFirst + i;
+        const float x = keyPlot_.x + bw * static_cast<float>(i);
+        if (n % 12 == 0) {
+            c.fillRect({x, keyPlot_.y + 1.0f, 1.0f, keyPlot_.h - 2.0f}, kHairline);
+            const std::string name = "C" + std::to_string(n / 12 - 1);
+            if (n < 108) c.drawText(name, x + 3.0f, keyPlot_.y + 3.0f, kLinkSub, kTextDim);
+        }
+        const float v = engine_ ? engine_->getKeyVoicing().get(keyField_, n) : 0.0f, h = span * v;
+        const bool hot = painting_ && paintNote_ == n;
+        c.fillRoundRect({x + bw * 0.18f, std::min(mid, mid + h), bw * 0.64f, std::max(1.5f, std::fabs(h))}, 1.5f, hot ? kLearn : kAccent);
+        c.fillRoundRect({x + bw * 0.10f, mid + h - 2.0f, bw * 0.80f, 4.0f}, 2.0f, hot ? kLearn : kTextPrimary.withAlpha(0.8f));
+    }
+    char top[24], bottom[24], shown[64] = "";
+    KeyVoicing::format(keyField_, 1.0f, top, sizeof(top));
+    KeyVoicing::format(keyField_, -1.0f, bottom, sizeof(bottom));
+    c.drawText(top, keyPlot_.x + 5.0f, keyPlot_.maxY() - 13.0f, kLinkSub, kTextDim);
+    c.drawText(bottom, keyPlot_.x + 5.0f, keyPlot_.y + 16.0f, kLinkSub, kTextDim);
+    if (paintNote_ >= 0 && engine_) {
+        static const char* noteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+        char value[24];
+        KeyVoicing::format(keyField_, engine_->getKeyVoicing().get(keyField_, paintNote_), value, sizeof(value));
+        std::snprintf(shown, sizeof(shown), "%s%d   %s", noteNames[paintNote_ % 12], paintNote_ / 12 - 1, value);
+        c.drawText(shown, keyTabs_[3].maxX() + 20.0f, bench.maxY() - 25.0f, kKnobLabel, kTextPrimary);
+    }
+    c.drawText("Drag across the keys to draw. Shift-drag puts keys back. Heard from the next note, and saved with the project.", bench.x + 18.0f, bench.y + 11.0f, kLinkSub, kTextDim);
+}
+
+void Editor::paintKeys(float x, float y) {
+    if (!engine_ || keyPlot_.w <= 0.0f) return;
+    constexpr int kFirst = KeyVoicing::kLow, kCount = KeyVoicing::kHigh - KeyVoicing::kLow + 1;
+    const int n = kFirst + std::clamp(static_cast<int>((x - keyPlot_.x) / keyPlot_.w * static_cast<float>(kCount)), 0, kCount - 1);
+    float v = std::clamp((y - keyPlot_.midY()) / (keyPlot_.h * 0.5f - 10.0f), -1.0f, 1.0f);
+    if (paintZero_ || std::fabs(v) < 0.025f) v = 0.0f;
+    // Fill in the keys a quick drag jumped over
+    const int from = paintNote_ >= 0 ? paintNote_ : n, steps = std::abs(n - from);
+    for (int i = 0; i <= steps; ++i) {
+        const float t = steps == 0 ? 1.0f : static_cast<float>(i) / static_cast<float>(steps);
+        engine_->getKeyVoicing().set(keyField_, from + (n > from ? i : -i), paintZero_ ? 0.0f : paintValue_ + t * (v - paintValue_));
+    }
+    paintNote_ = n;
+    paintValue_ = v;
+    forceRedraw_ = true;
+}
+
+bool Editor::mouseDownKeys(float x, float y, bool toZero) {
+    if (!engine_) return false;
+    for (int i = 0; i < 4; ++i) if (keyTabs_[i].contains(x, y)) { keyField_ = i; return true; }
+    if (keyReset_.contains(x, y)) { engine_->getKeyVoicing().reset(keyField_); paintNote_ = -1; return true; }
+    if (keyPlot_.contains(x, y)) {
+        painting_ = true;
+        paintZero_ = toZero;
+        paintNote_ = -1;
+        paintKeys(x, y);
+        return true;
+    }
+    if (velLearn_.contains(x, y)) {
+        if (!engine_->isLearningVelocity()) {
+            velMessage_.clear();
+            engine_->startVelocityLearn();
+            return true;
+        }
+        float low = 0.0f, high = 1.0f;
+        if (engine_->finishVelocityLearn(low, high)) {
+            engine_->pushUndoState("Velocity");
+            setParam(kParamVelLow, low);
+            setParam(kParamVelHigh, high);
+            velMessage_ = "Set. Your softest touch now plays the softest note, and your hardest the loudest.";
+        } else {
+            velMessage_ = "Not changed: it needs a clearly soft and a clearly hard note.";
+        }
+        return true;
+    }
+    return false;
 }
 
 // ---- Play: tuning (Scala microtuning), playing realism, polyphony and the editor ------------

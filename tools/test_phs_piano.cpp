@@ -332,12 +332,143 @@ bool testVst3Bundle(const char* dylibPath) {
     const int onsetVst3 = firstNonSilent(outL);
     std::printf("  -> VST3 note at offset 512 starts at sample %d\n", onsetVst3);
 
+    bool ok = rms > 1e-4f && onsetVst3 >= 512 && onsetVst3 < 520;
+    const auto expect = [&ok](bool passed, const char* what) {
+        std::printf("  -> %s: %s\n", what, passed ? "ok" : "FAIL");
+        ok = ok && passed;
+    };
+
+    // Controllers reach a VST3 plug-in only as changes of the parameters that IMidiMapping names
+    Steinberg::Vst::IMidiMapping* midi = nullptr;
+    comp->queryInterface(Steinberg::kIMidiMappingIID, reinterpret_cast<void**>(&midi));
+    expect(midi != nullptr, "VST3 offers MIDI controller mapping");
+    if (midi) {
+        using Steinberg::int16;
+        using Steinberg::int32;
+        using Steinberg::tresult;
+        const auto idFor = [midi](int controller, int channel = 0) {
+            Steinberg::Vst::ParamID id = 0;
+            return midi->getMidiControllerAssignment(0, static_cast<int16>(channel), static_cast<int16>(controller), id) == Steinberg::kResultOk ? id : 0;
+        };
+        bool allListed = true;
+        for (int channel = 0; channel < 16; ++channel)
+            for (int controller : {1, 11, 64, 66, 67, 74, 128, 129}) {
+                bool listed = false;
+                for (int32 i = 0; i < ctrl->getParameterCount(); ++i) {
+                    Steinberg::Vst::ParameterInfo info{};
+                    ctrl->getParameterInfo(i, info);
+                    listed = listed || info.id == idFor(controller, channel);
+                }
+                allListed = allListed && listed;
+            }
+        expect(allListed, "every mapped controller is a parameter of the plug-in");
+
+        struct Queue : Steinberg::Vst::IParamValueQueue {
+            Steinberg::Vst::ParamID id = 0;
+            double value = 0.0;
+            tresult queryInterface(const Steinberg::TUID, void**) override { return Steinberg::kNoInterface; }
+            Steinberg::uint32 addRef() override { return 1; }
+            Steinberg::uint32 release() override { return 1; }
+            Steinberg::Vst::ParamID getParameterId() override { return id; }
+            int32 getPointCount() override { return 1; }
+            tresult getPoint(int32, int32& offset, double& v) override { offset = 0; v = value; return Steinberg::kResultOk; }
+            tresult addPoint(int32, double, int32&) override { return Steinberg::kResultFalse; }
+        };
+        struct Changes : Steinberg::Vst::IParameterChanges {
+            Queue queue;
+            tresult queryInterface(const Steinberg::TUID, void**) override { return Steinberg::kNoInterface; }
+            Steinberg::uint32 addRef() override { return 1; }
+            Steinberg::uint32 release() override { return 1; }
+            int32 getParameterCount() override { return 1; }
+            Steinberg::Vst::IParamValueQueue* getParameterData(int32) override { return &queue; }
+            Steinberg::Vst::IParamValueQueue* addParameterData(const Steinberg::Vst::ParamID&, int32&) override { return nullptr; }
+        };
+        struct Notes : Steinberg::Vst::IEventList {
+            bool on = true;
+            tresult queryInterface(const Steinberg::TUID, void**) override { return Steinberg::kNoInterface; }
+            Steinberg::uint32 addRef() override { return 1; }
+            Steinberg::uint32 release() override { return 1; }
+            int32 getEventCount() override { return 1; }
+            tresult getEvent(int32, Steinberg::Vst::Event& e) override {
+                std::memset(&e, 0, sizeof(e));
+                e.type = on ? Steinberg::Vst::Event::kNoteOnEvent : Steinberg::Vst::Event::kNoteOffEvent;
+                if (on) { e.noteOn.pitch = 60; e.noteOn.velocity = 0.8f; }
+                else { e.noteOff.pitch = 60; e.noteOff.velocity = 0.5f; }
+                return Steinberg::kResultOk;
+            }
+            tresult addEvent(Steinberg::Vst::Event&) override { return Steinberg::kResultOk; }
+        };
+        // Plays a note with one controller set, and returns the audio of the note and of the time after it
+        const auto play = [&](int controller, double value, std::vector<float>& held, float& levelAfter) {
+            Changes changes;
+            Notes notes;
+            proc->setProcessing(0);
+            comp->setActive(0);
+            comp->setActive(1);
+            proc->setProcessing(1);
+            held.clear();
+            changes.queue.id = idFor(controller);
+            changes.queue.value = value;
+            for (int block = 0; block < 60; ++block) {
+                data.inputParameterChanges = block == 0 ? &changes : nullptr;
+                notes.on = block == 0;
+                data.inputEvents = block == 0 || block == 20 ? &notes : nullptr;
+                proc->process(data);
+                if (block < 20) held.insert(held.end(), outL.begin(), outL.end());
+            }
+            levelAfter = 0.0f;
+            for (float s : outL) levelAfter = std::max(levelAfter, std::fabs(s));
+            changes.queue.value = controller == Steinberg::Vst::IMidiMapping::kPitchBend ? 0.5 : 0.0;
+            data.inputParameterChanges = &changes;
+            data.inputEvents = nullptr;
+            proc->process(data);
+            data.inputParameterChanges = nullptr;
+        };
+        const auto crossings = [](const std::vector<float>& audio) {
+            int count = 0;
+            for (size_t i = audio.size() / 2; i < audio.size(); ++i) count += audio[i - 1] < 0.0f && audio[i] >= 0.0f;
+            return count;
+        };
+        std::vector<float> plain, bent, pedal;
+        float afterPlain = 0.0f, afterBent = 0.0f, afterPedal = 0.0f;
+        play(129, 0.5, plain, afterPlain);
+        play(129, 1.0, bent, afterBent);
+        play(64, 1.0, pedal, afterPedal);
+        const double ratio = static_cast<double>(crossings(bent)) / std::max(1, crossings(plain));
+        std::printf("  -> bend ratio %.3f, level after release %.6f, with pedal %.6f\n", ratio, afterPlain, afterPedal);
+        expect(ratio > 1.09 && ratio < 1.16, "pitch bend raises the note by the default two semitones");
+        expect(afterPedal > 10.0f * afterPlain && afterPedal > 1e-3f, "the sustain pedal holds a released note");
+        midi->release();
+    }
+
     ctrl->release();
     proc->release();
     comp->terminate();
     comp->release();
     dlclose(handle);
-    return rms > 1e-4f && onsetVst3 >= 512 && onsetVst3 < 520;
+    return ok;
+}
+
+// Every value a parameter can display must be found again when it is typed in
+bool testValueEntry() {
+    std::printf("[TEST 3b] Typing parameter values...\n");
+    int wrong = 0;
+    for (uint32_t id = 0; id < phs::kNumParams; ++id) {
+        const int steps = phs::kParamMetadata[id].steps;
+        const int positions = steps > 0 ? steps : 20;
+        for (int i = 0; i <= positions; ++i) {
+            char before[64], after[64];
+            float found = -1.0f;
+            phs::formatParamDisplay(id, static_cast<float>(i) / positions, before, sizeof(before));
+            const bool parsed = phs::parseParamText(id, before, found);
+            phs::formatParamDisplay(id, found, after, sizeof(after));
+            if (!parsed || std::strcmp(before, after) != 0) {
+                if (wrong++ < 12) std::fprintf(stderr, "  FAIL: %s \"%s\" gives \"%s\"\n", phs::kParamMetadata[id].name, before, after);
+            }
+        }
+    }
+    std::printf("  -> %d values wrong\n", wrong);
+    return wrong == 0;
 }
 
 // 4. Test compiled AudioUnit (.component) bundle via factory function
@@ -1374,6 +1505,261 @@ bool testPlayability() {
     return ok;
 }
 
+// ---------------------------------------------------------------------------
+// The other keyboards, the pedal, own cabinets, per-key voicing, separate outputs
+// ---------------------------------------------------------------------------
+double rmsIn(const std::vector<float>& x, size_t a, size_t b) {
+    double e = 0.0;
+    for (size_t i = a; i < b; ++i) e += x[i] * double(x[i]);
+    return std::sqrt(e / double(b - a));
+}
+double brightnessOf(const std::vector<float>& x, size_t a, size_t b) { // Hz
+    double e = 1e-30, d = 0.0;
+    for (size_t i = a + 1; i < b; ++i) { e += x[i] * double(x[i]); d += (x[i] - x[i - 1]) * double(x[i] - x[i - 1]); }
+    return std::sqrt(d / e) * 48000.0 / 6.283185307;
+}
+double centsOff(const std::vector<float>& x, double hz) {
+    double best = -1.0, at = 0.0;
+    for (int c = -40; c <= 40; ++c) {
+        const double w = 6.283185307 * hz * std::pow(2.0, c / 1200.0) / 48000.0;
+        double re = 0.0, im = 0.0;
+        for (size_t i = 4800; i < 4800 + 36000; ++i) { const double win = 0.5 - 0.5 * std::cos(6.283185307 * double(i - 4800) / 36000.0); re += win * x[i] * std::cos(w * double(i)); im += win * x[i] * std::sin(w * double(i)); }
+        if (re * re + im * im > best) { best = re * re + im * im; at = c; }
+    }
+    return at;
+}
+
+bool testKeyboards() {
+    using namespace phs;
+    std::printf("[TEST 14] Clavinet, electric grand, Pianet, pedal, own cabinet, per-key voicing, outputs...\n");
+    bool ok = true;
+    int checks = 0;
+    const auto check = [&](bool good, const char* what) { ++checks; if (!good) { std::fprintf(stderr, "  !! %s\n", what); ok = false; } };
+    using Set = std::vector<std::pair<uint32_t, float>>;
+    const auto with = [](int keyboard, Set more = {}) {
+        more.insert(more.begin(), {{kParamKeyboard, float(keyboard) / 3.0f}, {kParamCondition, 0.0f}, {kParamSympathetic, 0.0f}, {kParamKeyNoise, 0.0f}});
+        return more;
+    };
+    char what[160];
+    std::vector<std::vector<float>> c4;
+    for (int k = 0; k < 4; ++k) {
+        for (int n : {36, 60, 84}) {
+            const auto x = renderNote(with(k), n, 48000);
+            std::snprintf(what, sizeof(what), "keyboard %d note %d: rms %.4f, %+.0f cents", k, n, rmsIn(x, 0, 24000), centsOff(x, 440.0 * std::pow(2.0, (n - 69) / 12.0)));
+            check(allFinite(x) && rmsIn(x, 0, 24000) > 0.02 && rmsIn(x, 0, 24000) < 0.35 && std::fabs(centsOff(x, 440.0 * std::pow(2.0, (n - 69) / 12.0))) <= 3.0, what);
+            if (n == 60) c4.push_back(x);
+        }
+    }
+    for (int a = 0; a < 4; ++a) for (int b = a + 1; b < 4; ++b) check(std::fabs(correlation(c4[a], c4[b])) < 0.97, "two keyboards sound the same");
+    check(brightnessOf(c4[1], 480, 9600) > 3.0 * brightnessOf(c4[0], 480, 9600), "a Clavinet is much brighter than a tine");
+    // Rockers and mute
+    const auto open = renderNote(with(1), 48, 24000), brilliant = renderNote(with(1, {{kParamClavTone, 0.25f}}), 48, 24000), soft = renderNote(with(1, {{kParamClavTone, 1.0f}}), 48, 24000);
+    check(brightnessOf(brilliant, 480, 9600) > 1.2 * brightnessOf(open, 480, 9600) && brightnessOf(soft, 480, 9600) < 0.6 * brightnessOf(open, 480, 9600), "the Clavinet's rockers");
+    check(std::fabs(correlation(renderNote(with(1, {{kParamClavPickups, 2 / 3.0f}}), 48, 24000), renderNote(with(1, {{kParamClavPickups, 1.0f}}), 48, 24000))) < 0.9, "in phase against out of phase");
+    const auto muted = renderNote(with(1, {{kParamMute, 0.6f}}), 48, 24000);
+    check(rmsIn(muted, 14400, 19200) < 0.05 * rmsIn(open, 14400, 19200), "the mute slider stops the strings");
+    // Velocity, damping, repeated notes, bends, silence
+    for (int k = 1; k < 4; ++k) {
+        PhsSynthEngine e;
+        e.prepare(48000.0f);
+        for (const auto& s : with(k, {{kParamReverbMix, 0.0f}, {kParamTremoloDepth, 0.0f}})) e.setParamNormalized(s.first, s.second);
+        renderMono(e, 64);
+        e.handleMidiEvent(0x90, 60, 25);
+        const double quiet = rmsIn(renderMono(e, 9600), 0, 9600);
+        e.handleMidiEvent(0x80, 60, 64);
+        const auto gone = renderMono(e, 24000);
+        check(rmsIn(gone, 19200, 24000) < 1e-4, "a released key is damped");
+        e.handleMidiEvent(0x90, 60, 120);
+        const double loud = rmsIn(renderMono(e, 9600), 0, 9600);
+        check(loud > 1.3 * quiet, "playing harder is louder");
+        const auto before = renderMono(e, 4800);
+        e.handleMidiEvent(0x90, 60, 120);
+        auto again = renderMono(e, 4800);
+        check(allFinite(again) && std::fabs(again[0] - before.back()) < 0.2f, "a repeated note doesn't click");
+        e.handleMidiEvent(0xE0, 0, 127); // two semitones up
+        renderMono(e, 4800);
+        const auto bent = renderMono(e, 48000);
+        std::snprintf(what, sizeof(what), "keyboard %d bends two semitones (%+.0f)", k, centsOff(bent, 440.0 * std::pow(2.0, (62 - 69) / 12.0)));
+        check(std::fabs(centsOff(bent, 440.0 * std::pow(2.0, (62 - 69) / 12.0))) <= 6.0, what);
+        e.handleMidiEvent(0xB0, 123, 0);
+        for (int i = 0; i < 8; ++i) renderMono(e, 24000);
+        check(e.isIdle(), "goes idle after the last note");
+    }
+    // The Rhodes years differ
+    const auto mk1 = renderNote(with(0), 48, 24000), mk2 = renderNote(with(0, {{kParamEra, 0.5f}}), 48, 24000), mk5 = renderNote(with(0, {{kParamEra, 1.0f}}), 48, 24000);
+    check(std::fabs(correlation(mk1, mk2)) < 0.9999 && rmsIn(mk5, 0, 24000) > 1.1 * rmsIn(mk1, 0, 24000), "Mk I, Mk II and Mk V");
+    // Pedal: off is untouched, on changes the sound and stays in bounds at every setting
+    for (int p = 1; p < 4; ++p) for (float a : {0.0f, 0.5f, 1.0f}) for (float t : {0.0f, 1.0f}) {
+        const auto x = renderNote(with(1, {{kParamPedalType, p / 3.0f}, {kParamPedalAmount, a}, {kParamPedalTone, t}}), 48, 24000);
+        std::snprintf(what, sizeof(what), "pedal %d amount %.1f tone %.0f: rms %.4f", p, a, t, rmsIn(x, 0, 24000));
+        check(allFinite(x) && rmsIn(x, 0, 24000) > 0.01 && rmsIn(x, 0, 24000) < 0.45 && correlation(x, open) < 0.9999, what);
+    }
+
+    // Own cabinet: a one-sample response passes the sound through; a delay delays; saved in the project
+    {
+        std::string error;
+        std::vector<float> h(6000, 0.0f);
+        h[0] = 1.0f;
+        h[4000] = 0.6f;
+        const auto ir = ImpulseResponse::fromSamples(h, 48000.0, "test", error);
+        const auto kernel = ConvolverKernel::make(*ir, 48000.0);
+        Convolver c;
+        c.prepare();
+        c.publish(ConvolverKernel::make(*ir, 48000.0));
+        c.update();
+        double worst = 0.0;
+        std::vector<float> in(20000);
+        for (size_t i = 0; i < in.size(); ++i) in[i] = float(std::sin(double(i * i % 100003) * 0.37));
+        const double g = 1.0 / std::sqrt(1.36);
+        for (size_t i = 0; i < in.size(); ++i) {
+            const double want = g * (in[i] + (i >= 4000 ? 0.6 * in[i - 4000] : 0.0));
+            worst = std::max(worst, std::fabs(want - c.process(in[i])));
+        }
+        std::snprintf(what, sizeof(what), "the convolver is exact and has no delay (worst error %.2e)", worst);
+        check(worst < 2e-5, what);
+        // WAV files of each kind, and files that aren't
+        const auto wav = [](int bits, bool flt) {
+            std::vector<uint8_t> d;
+            const auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) d.push_back(uint8_t(v >> (8 * i))); };
+            const auto u16 = [&](uint32_t v) { d.push_back(uint8_t(v)); d.push_back(uint8_t(v >> 8)); };
+            const uint32_t n = 500, bytes = n * 2 * bits / 8;
+            d.insert(d.end(), {'R', 'I', 'F', 'F'}); u32(36 + bytes); d.insert(d.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+            u32(16); u16(flt ? 3 : 1); u16(2); u32(44100); u32(44100 * 2 * bits / 8); u16(uint32_t(2 * bits / 8)); u16(uint32_t(bits)); d.insert(d.end(), {'d', 'a', 't', 'a'}); u32(bytes);
+            for (uint32_t i = 0; i < n; ++i) for (int ch = 0; ch < 2; ++ch) {
+                const double v = 0.5 * std::exp(-double(i) / 80.0) * std::cos(double(i) * 0.3);
+                if (flt) { const float f = float(v); uint32_t raw; std::memcpy(&raw, &f, 4); u32(raw); }
+                else if (bits == 8) d.push_back(uint8_t(std::lround(v * 127.0) + 128));
+                else { const int64_t q = std::llround(v * std::pow(2.0, bits - 1)); for (int b = 0; b < bits / 8; ++b) d.push_back(uint8_t(q >> (8 * b))); }
+            }
+            return d;
+        };
+        for (auto [bits, flt] : {std::pair<int, bool>{8, false}, {16, false}, {24, false}, {32, false}, {32, true}}) {
+            const auto got = ImpulseResponse::fromWav(wav(bits, flt), "x", error);
+            check(got && got->samples.size() > 480 && std::fabs(got->samples[0] - 0.5f) < 0.02f && got->sampleRate == 44100.0, "reads WAV files");
+        }
+        auto cut = wav(16, false);
+        for (size_t n : {size_t(0), size_t(3), size_t(20), size_t(43), size_t(60)}) (void) ImpulseResponse::fromWav(std::vector<uint8_t>(cut.begin(), cut.begin() + long(n)), "x", error);
+        check(!ImpulseResponse::fromWav(std::vector<uint8_t>(400, 7), "x", error) && !error.empty(), "refuses other files");
+        check(std::fabs(double(ImpulseResponse::fromWav(wav(16, false), "x", error)->resampled(96000.0).size()) - 500.0 * 96000 / 44100) < 14.0, "resamples to the project's rate");
+
+        PhsSynthEngine e;
+        e.prepare(48000.0f);
+        e.setCabinet(ir);
+        e.getKeyVoicing().set(kKeyLevel, 60, 0.5f);
+        e.getKeyVoicing().set(kKeyTune, 61, -0.25f);
+        const auto blob = e.saveState();
+        PhsSynthEngine f;
+        check(f.setState(blob.data(), blob.size()) && f.getCabinet() && f.getCabinet()->name == "test" && f.getCabinet()->samples.size() == ir->samples.size() &&
+              std::fabs(f.getCabinet()->samples[4000] - 0.6f) < 1e-3f, "the cabinet is saved with the project");
+        check(std::fabs(f.getKeyVoicing().get(kKeyLevel, 60) - 0.5f) < 1e-3f && std::fabs(f.getKeyVoicing().get(kKeyTune, 61) + 0.25f) < 1e-3f, "per-key voicing is saved with the project");
+        PhsSynthEngine plain;
+        const auto none = plain.saveState();
+        check(f.setState(none.data(), none.size()) && !f.getCabinet() && f.getKeyVoicing().get(kKeyLevel, 60) == 0.0f, "a project without them clears them");
+        for (size_t n = 0; n < blob.size(); n += 1 + n / 7) (void) f.setState(blob.data(), n); // truncated anywhere
+        check(true, "truncated states");
+    }
+
+    // Per-key voicing moves only its key
+    {
+        const auto play = [&](int field, float v, int note) {
+            PhsSynthEngine e;
+            e.prepare(48000.0f);
+            for (const auto& s : with(0, {{kParamReverbMix, 0.0f}, {kParamTremoloDepth, 0.0f}})) e.setParamNormalized(s.first, s.second);
+            if (field >= 0) e.getKeyVoicing().set(field, 60, v);
+            e.handleMidiEvent(0x90, uint8_t(note), 100);
+            return renderMono(e, 48000);
+        };
+        const auto a = play(-1, 0, 60);
+        check(rmsIn(play(kKeyLevel, -1.0f, 60), 0, 24000) < 0.35 * rmsIn(a, 0, 24000), "level of one key");
+        check(std::fabs(centsOff(play(kKeyTune, 0.5f, 60), 261.6256) - 25.0) <= 2.0, "tuning of one key");
+        const auto shorter = play(kKeyDecay, -1.0f, 60);
+        check(rmsIn(shorter, 38400, 48000) / rmsIn(shorter, 0, 4800) < 0.6 * rmsIn(a, 38400, 48000) / rmsIn(a, 0, 4800), "decay of one key");
+        check(brightnessOf(play(kKeyTone, 1.0f, 60), 480, 9600) > 1.02 * brightnessOf(play(kKeyTone, -1.0f, 60), 480, 9600), "tone of one key");
+        check(play(kKeyLevel, -1.0f, 62) == play(-1, 0, 62), "its neighbours are untouched");
+    }
+
+    // Separate outputs: silent action at rest, both carry sound, the main output doesn't depend on them
+    {
+        const auto run = [&](bool extra, float toAmp, std::vector<float>& direct, std::vector<float>& mech) {
+            PhsSynthEngine e;
+            e.prepare(48000.0f);
+            e.setParamNormalized(kParamKeyNoise, 0.8f);
+            e.setParamNormalized(kParamPedalNoise, 0.8f);
+            e.setParamNormalized(kParamMechMain, toAmp);
+            std::vector<float> l(24000), r(24000), dr(24000), mr(24000);
+            direct.assign(24000, 9.0f);
+            mech.assign(24000, 9.0f);
+            PhsSynthEngine::ExtraOutputs out;
+            if (extra) { out.direct[0] = direct.data(); out.direct[1] = dr.data(); out.mechanics[0] = mech.data(); out.mechanics[1] = mr.data(); }
+            for (int at = 0; at < 24000; at += 480) {
+                if (at == 4800) e.handleMidiEvent(0x90, 60, 100);
+                if (at == 9600) e.handleMidiEvent(0xB0, 64, 127);
+                if (at == 14400) e.handleMidiEvent(0x80, 60, 100);
+                e.processBlock(l.data() + at, r.data() + at, 480, out.at(at));
+            }
+            return l;
+        };
+        std::vector<float> d, m, d2, m2;
+        const auto a = run(true, 1.0f, d, m), b = run(false, 1.0f, d2, m2), dry = run(true, 0.0f, d2, m2);
+        check(a == b, "the main output is the same with and without them");
+        check(rmsIn(d, 0, 4800) < 1e-9 && rmsIn(d, 4800, 9600) > 0.01, "the direct output");
+        check(rmsIn(m, 4800, 6000) > 1e-3 && rmsIn(m, 7200, 9600) < 1e-9 && rmsIn(m, 9600, 12000) > 1e-3, "keys and pedal on the mechanics output");
+        check(m == m2 && rmsIn(d, 9600, 9800) != rmsIn(d2, 9600, 9800), "taking the action out of the amp leaves its own output alone");
+    }
+
+    // MIDI controllers reach every parameter, including those past 127; a mapped controller works at all
+    {
+        PhsSynthEngine e;
+        e.handleMidiEvent(0xB0, 91, 127);
+        check(e.getParamNormalized(kParamTremoloDepth) == 1.0f, "CC 91 moves the tremolo depth");
+        e.startMidiLearn(kParamMute);
+        e.handleMidiEvent(0xB0, 21, 10);
+        e.handleMidiEvent(0xB0, 21, 127);
+        check(e.getParamCc(kParamMute) == 21 && e.getParamNormalized(kParamMute) == 1.0f, "learns a controller for a late parameter");
+        const auto blob = e.saveState();
+        PhsSynthEngine f;
+        f.setState(blob.data(), blob.size());
+        f.handleMidiEvent(0xB0, 21, 0);
+        check(f.getParamNormalized(kParamMute) == 0.0f, "and keeps it in the project");
+    }
+
+    // A project from 0.84 (version 7: a fixed block of 136 parameters, then the tuning)
+    {
+        std::vector<uint8_t> old;
+        const auto put = [&](const void* p, size_t n) { const auto* b = static_cast<const uint8_t*>(p); old.insert(old.end(), b, b + n); };
+        const uint32_t head[3] = {0x50485345u, 7u, 2u};
+        put(head, 12);
+        for (uint32_t i = 0; i < 136; ++i) { const float v = float(i) / 200.0f; put(&v, 4); }
+        for (uint32_t i = 0; i < 136; ++i) { const int8_t c = i == 135 ? 33 : -1; put(&c, 1); }
+        old.insert(old.end(), 64, 0);
+        PhsSynthEngine source, e;
+        source.getTuning().load("! t\nt\n 2\n600.\n2/1\n", "", "tritones");
+        const std::string tune = source.getTuning().serialize();
+        const uint32_t len = uint32_t(tune.size());
+        put("TUNE", 4); put(&len, 4); put(tune.data(), tune.size());
+        e.setParamNormalized(kParamKeyboard, 1.0f);
+        check(e.setState(old.data(), old.size()) && e.getParamNormalized(135) == 135.0f / 200.0f && e.getParamNormalized(0) == 0.0f && e.getParamCc(135) == 33 &&
+              e.getCurrentPreset() == 2 && e.getTuning().name() == "tritones" && e.getParamNormalized(kParamKeyboard) == 0.0f && e.getParamNormalized(kParamVelHigh) == 1.0f,
+              "a project from version 0.84 opens, with the new settings at their defaults");
+    }
+
+    // Velocity calibration
+    {
+        PhsSynthEngine e;
+        e.prepare(48000.0f);
+        float lo = 0, hi = 0;
+        e.startVelocityLearn();
+        for (int v : {64, 22, 90, 101}) e.handleMidiEvent(0x90, 60, uint8_t(v));
+        check(e.finishVelocityLearn(lo, hi) && std::lround(lo * 127) == 22 && std::lround(hi * 127) == 101, "learns the range a keyboard sends");
+        check(calibrateVelocity(22 / 127.0f, lo, hi) < 0.02f && calibrateVelocity(101 / 127.0f, lo, hi) > 0.99f && calibrateVelocity(0.5f, 0.0f, 1.0f) == 0.5f, "and spreads it over the whole range");
+        e.startVelocityLearn();
+        e.handleMidiEvent(0x90, 60, 80);
+        check(!e.finishVelocityLearn(lo, hi), "one note is not enough");
+    }
+    std::printf("  -> %d checks, %s\n", checks, ok ? "ok" : "FAILED");
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -1382,6 +1768,7 @@ int main() {
 #if defined(__APPLE__)
     // Plugin-bundle load tests use the macOS bundle layout
     ok &= testClapBundle("build/electropiano.clap/Contents/MacOS/electropiano");
+    ok &= testValueEntry();
     ok &= testVst3Bundle("build/electropiano.vst3/Contents/MacOS/electropiano");
     ok &= testAuBundle("build/electropiano.component/Contents/MacOS/electropiano");
     ok &= testLv2Bundle("build/electropiano.lv2/electropiano.dylib");
@@ -1394,6 +1781,7 @@ int main() {
     ok &= testStudioEffects();
     ok &= testMasteringChain();
     ok &= testPlayability();
+    ok &= testKeyboards();
     renderShowcaseDemos();
 
     if (ok) {

@@ -1,3 +1,27 @@
+## electropiano v0.85
+
+### New instruments
+- **Clavinet** with its pickup and filter rockers and mute, **electric grand** and **Pianet**, on the new
+  **Keys** page, and the Rhodes **Mk II** and **Mk V**. Eleven new presets.
+
+### Your own instrument
+- **Key by key**: draw level, tuning, decay and tone for every key.
+- **Learn my keyboard** fits the hammers to the velocities your keyboard really sends.
+- **Dampers**, **Pedal** and **To Amp** beside Thump, for the noise of the action.
+
+### Pedals, cabinets, outputs
+- A **pedal** before the amp: overdrive, fuzz or wah.
+- **Load your own** cabinet impulse response (`.wav`), saved with the project, with no added latency.
+- Two more stereo outputs in VST3 and CLAP: **Direct** (before the amp) and **Mechanics**.
+
+### Fixed
+- **MIDI controllers did nothing** once mapped to a knob, the factory mappings (CC 71, 74, 91, 92, 93)
+  included.
+
+Projects from 0.84 open as before and sound the same. Projects saved with 0.85 can't be opened in 0.84.
+
+---
+
 ## electropiano v0.84
 
 A big update: a much faster editor, switches on every effect, deeper effects, one-knob easy

@@ -202,12 +202,12 @@ HWND createPhsWin32EditorView(HWND parent, PhsSynthEngine* engine, ParamChangeCa
         if (self->requestResize && !self->requestResize(w, h)) return;
         if (self->hwnd) SetWindowPos(self->hwnd, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     };
-    host.chooseTuningFile = [self]() -> std::string {
+    const auto choose = [self](const wchar_t* filter) -> std::string {
         wchar_t file[MAX_PATH] = L"";
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = self->hwnd;
-        ofn.lpstrFilter = L"Scala tuning (*.scl)\0*.scl\0All files\0*.*\0";
+        ofn.lpstrFilter = filter;
         ofn.lpstrFile = file;
         ofn.nMaxFile = MAX_PATH;
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -216,6 +216,8 @@ HWND createPhsWin32EditorView(HWND parent, PhsSynthEngine* engine, ParamChangeCa
         const int n = WideCharToMultiByte(CP_UTF8, 0, file, -1, utf8, sizeof(utf8), nullptr, nullptr);
         return n > 0 ? std::string(utf8) : std::string();
     };
+    host.chooseTuningFile = [choose]() { return choose(L"Scala tuning (*.scl)\0*.scl\0All files\0*.*\0"); };
+    host.chooseImpulseFile = [choose]() { return choose(L"Impulse response (*.wav)\0*.wav\0All files\0*.*\0"); };
     self->editor = std::make_unique<gui::Editor>(engine, std::move(host));
     self->editor->setZoom(self->zoom);
     const int w = scaledEditorWidth(self->zoom), h = scaledEditorHeight(self->zoom);

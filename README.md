@@ -31,13 +31,17 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
     energy-conserving scheme, and their magnetic pickup law.
   - **Wurlitzer 200A**: a C++ port of [OpenWurli](https://github.com/hal0zer0/openwurli) —
     reed, electrostatic pickup and the 200A's amplifier simulated component by component.
+  - **Clavinet, electric grand and Pianet**: struck and plucked string and reed models with the
+    Clavinet's pickup and filter rockers and a mute; and the Rhodes through the years, Mk I, Mk II and Mk V.
+- **Every key voiced by itself** — level, tuning, decay and tone drawn across the keyboard, velocity
+  calibration that learns what your keyboard sends, and key, damper and pedal noise with their own output.
 - **Swappable stages** — Resonator (tine / reed) → Pickup (magnetic / electrostatic) →
   Amp (Suitcase / 200A circuit), mixed freely.
-- **100+ controls** across eight pages, with labels and read-outs that follow the stages you
+- **100+ controls** across nine pages, with labels and read-outs that follow the stages you
   choose: hammer, tine/reed, pickup geometry, amp, envelope filter, phaser, chorus, tape echo, reverb.
 - **Easy controls** — **Decay**, **Tone**, **Drive** and **Mod** knobs beside the keyboard, each
   moving every setting behind one idea at once; the knobs they move show where they've been taken.
-- **Effects in depth** — an FX page with a multi-mode envelope filter (resonance, release,
+- **Effects in depth** — an FX page with an overdrive, fuzz or wah pedal, a multi-mode envelope filter (resonance, release,
   direction), a 2 – 12-stage phaser with feedback and stereo spread, and a chorus with rate, depth,
   delay and width; every effect, the EQ and the compressor has an **on / off** switch.
 - **MPE and per-note expression** — per-note pitch bend (tines and reeds, even while they ring),
@@ -47,7 +51,7 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
 - **"Impossible instrument" macros** — tine material (steel → glass → carbon), up to four pickups,
   audio-rate gap FM, and a tine ⇄ reed **morph** inside a held note.
 - **A mastering section** — four-band parametric EQ with an interactive curve and live spectrum,
-  a full compressor and output limiter, nine miked cabinets with mic position, distance and room,
+  a full compressor and output limiter, nine miked cabinets with mic position, distance and room or your own impulse response,
   spring or hall reverb, tempo-synced tremolo / phaser / echo, oversampled preamp.
 - **Played like the real thing** — repeated notes strike the still-ringing tine, half-pedalling,
   sostenuto, soft pedal and release velocity, sympathetic resonance, and a **Condition** control
@@ -57,7 +61,7 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
   dragging each note, and MIDI Tuning Standard; saved with the project. Master tune, transpose,
   8 – 64 voices.
 - **Studio hall and plate reverbs** with pre-delay, a tri-chorus, keyboard stereo spread.
-- **28 factory presets**, including OpenWurli's calibrated 200A and cross-instrument hybrids.
+- **39 factory presets**, including OpenWurli's calibrated 200A and cross-instrument hybrids.
 - **One resizable editor on every platform** (75 – 200 %), MIDI learn, undo/redo, A/B compare,
   a searchable preset browser with favourites, a CPU meter and a playable keyboard.
 - **CLAP, VST3 and LV2** on macOS, Windows and Linux, plus **Audio Unit** and a **standalone app**
@@ -75,7 +79,7 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
 </tr>
 </table>
 
-## One window, eight pages
+## One window, nine pages
 
 <table>
 <tr>
@@ -109,6 +113,14 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
 <tr>
 <td align="center">Play: tunings and a custom scale, pedals and realism, A/B, zoom</td>
 <td align="center">Space: cabinets, studio hall / plate / spring reverb, echo, chorus</td>
+</tr>
+<tr>
+<td><img src="docs/images/editor_keys.png" alt="Keys page"></td>
+<td><img src="docs/images/editor_clavinet.png" alt="Clavinet"></td>
+</tr>
+<tr>
+<td align="center">Keys: the other keyboards, touch, and a voicing for every key</td>
+<td align="center">The Clavinet on the Sound page</td>
 </tr>
 </table>
 
@@ -164,7 +176,7 @@ No external SDKs are needed: the CLAP, VST3 and LV2 interfaces are in `include/`
 
 | Path | |
 |---|---|
-| `src/dsp/` | Engine, Rhodes voice (`PhsVoice.hpp`), effects, cabinets (`PhsCabinet.hpp`), parameters, presets |
+| `src/dsp/` | Engine, Rhodes voice (`PhsVoice.hpp`), Clavinet / grand / Pianet (`PhsStringPiano.hpp`), effects, cabinets (`PhsCabinet.hpp`), parameters, presets |
 | `src/dsp/wurli/` | Wurlitzer 200A model (OpenWurli port) |
 | `src/gui/` | Shared editor (`PhsEditor`), CoreGraphics / Win32 / X11 hosts, software renderer |
 | `src/formats/` | CLAP, VST3, AU, LV2 and standalone wrappers |

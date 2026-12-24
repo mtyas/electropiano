@@ -104,7 +104,7 @@ names and controls to match what you select.
 
 ![The page bar](images/editor_sound.png)
 
-Under the signal chain a **page bar** switches the middle of the window between eight pages.
+Under the signal chain a **page bar** switches the middle of the window between nine pages.
 The header, signal chain, keyboard and the live read-outs at the right of the bar stay on screen
 on every page: **CPU** (the share of the real-time budget the plugin is using), voices in use out
 of the polyphony, the **output meters** (peak L / R) and the compressor's gain reduction.
@@ -114,10 +114,11 @@ of the polyphony, the **output meters** (peak L / R) and the compressor's gain r
 | **Sound** | The instrument panels: resonator, pickup, amp, filter, phaser, chorus, echo, reverb, output. Each effect has an **on / off** switch in its title. |
 | **Mod** | Two LFOs with a live view of each, the six-slot modulation matrix (each slot shows what it is doing right now), MPE expression, tempo sync and oversampling. |
 | **Macros** | Material, pickups, gap FM and morph. |
-| **FX** | The envelope filter, phaser and chorus with all their controls. |
-| **Space** | Cabinets and microphone, reverb and tape echo. |
+| **FX** | A stomp box, and the envelope filter, phaser and chorus with all their controls. |
+| **Space** | Cabinets and microphone (or your own impulse response), reverb and tape echo. |
 | **EQ** | A four-band parametric mastering equaliser with an interactive curve and live spectrum. |
 | **Dynamics** | Compressor and output limiter, with transfer curve and gain-reduction history. |
+| **Keys** | The other keyboards (Clavinet, electric grand, Pianet), the Rhodes years, velocity calibration, action noise, and a voicing for every key. |
 | **Play** | Tuning and microtuning (Scala), transpose, polyphony, condition, sympathetic resonance, key spread, A/B compare and zoom. |
 
 ### Knobs
@@ -186,6 +187,10 @@ The instrument buttons set these for you:
 | 200A | Wurli Reed | Electrostatic | 200A Circuit |
 | Hybrid | Rhodes Tine | Electrostatic | 200A Circuit |
 
+The **Clavinet**, **electric grand** and **Pianet** are chosen on the [Keys page](#the-keys-page).
+They bring their own strings and pickups; the amp stage and everything after it stay yours. Click any
+instrument button, resonator or pickup to go back.
+
 After choosing one, change any single stage in the strip:
 
 ![A hybrid: Rhodes tine through the Wurlitzer pickup and amp](images/section_signal_chain_hybrid.png)
@@ -216,6 +221,44 @@ With the reed selected:
 
 **Every reed and electrostatic control at its default position reproduces OpenWurli's
 calibrated Wurlitzer 200A exactly.** Turn them to depart from it.
+
+### The Keys page
+
+![The Keys page](images/editor_keys.png)
+
+**Instrument** picks what stands behind the keys:
+
+| Instrument | What it is |
+|---|---|
+| **Tine / Reed** | The Rhodes and Wurlitzer, set by the stages in the strip. |
+| **Clavinet** | A string pinned under a rubber tangent, two pickups, damped by yarn the moment you let go. **Clav Pickups** chooses neck, bridge, both, or both out of phase (thin and funky). **Clav Rockers** are the filter switches: Brilliant, Treble, Medium, Soft, or all open. |
+| **Electric Grand** | Leather hammers on short strings, two to a note, with piezo pickups under the bridge. **Detune** (the Tone Bar knob) sets how far apart the two strings are, **Strike** where the hammer lands. |
+| **Pianet** | Reeds plucked by sticky pads: round and even, with little difference between soft and loud. |
+
+- **Rhodes Years** (tines only): **Mk I**, **Mk II** (harder tips, tighter, less wood in the sound) or
+  **Mk V** (longer hammer throw, a bigger clean bass, a quieter action).
+- **Mute** presses felt against the strings: the Clavinet's mute slider, or palm muting on the grand.
+- On the Sound page the knobs take the names that fit; those an instrument has no use for are dimmed.
+
+These three are models of our own, tuned by ear and by published descriptions of the instruments, not
+measurements of a particular one.
+
+**Touch & action**
+
+- **Learn my keyboard**: click it, play one note as softly and one as hard as you can, and click
+  **Done**. If your keyboard never sends the softest or loudest values, the hammers now cover their whole
+  range anyway. **Softest** and **Hardest** are the same thing by hand.
+- **Thump**, **Dampers** and **Pedal** set the key, damper and sustain-pedal noise. **To Amp** is how much of
+  it goes through the amp and effects; the *Mechanics* output always carries all of it.
+
+**Key by key** draws a value for every key: **Level** (±12 dB), **Tuning** (±50 cents), **Decay** and
+**Tone**. Drag across the keys; Shift-drag puts them back. A change is heard from the next note on that key,
+and the voicing is saved with the project.
+
+### Separate outputs
+
+In VST3 and CLAP hosts the plugin has two more stereo outputs besides the main one. Switch them on in the
+host: **Direct (before the amp)**, the pickups on their own for re-amping, and **Mechanics**, the action noise.
 
 ---
 
@@ -256,6 +299,7 @@ The effects follow the amp, in this order:
 
 | Panel | Controls |
 |---|---|
+| **Pedal** | A stomp box before everything, on the FX page. |
 | **Env Filter** | An envelope-following resonant filter (auto-wah). **Amount** sets depth and mix; **Sens** sets how strongly your playing opens it. It sits in front of the amp, like a pedal. More on the FX page. |
 | **Phaser** | Optical phaser: **Mix**, **Rate**. More on the FX page. |
 | **Chorus** | Stereo BBD chorus: **Mix**. More on the FX page. |
@@ -275,6 +319,7 @@ its title bar. Switching off keeps every setting.
 
 | Effect | Controls |
 |---|---|
+| **Pedal** | **Overdrive** (a mid push into soft clipping), **Fuzz** (lopsided, close to square) or **Wah Pedal**, straight after the instrument. **Drive**, **Tone** and **Level**; for the wah they are **Position**, **Resonance** and **Level**. Map Position to an expression pedal with MIDI Learn. |
 | **Envelope filter** | **Amount**, **Sens**, **Freq** (where it rests, 60 Hz – 1.9 kHz), **Resonance** (Q 0.7 – 14), **Release** (20 ms – 1 s), **Mode** (Classic, Low-pass, Band-pass, High-pass) and **Direction** (opens up or closes down as you play harder). |
 | **Phaser** | **Mix**, **Rate**, **Depth** (sweep width, 0 – 6 octaves), **Center** (100 Hz – 6.4 kHz), **Feedback** (−95 … +95 %: below zero hollows, above zero sings), **Stereo** (left / right sweep offset, 0 – 180°), **Stages** (2, 4, 6, 8, 12) and **Tempo Sync**. |
 | **Chorus** | **Mix**, **Rate** (0.05 – 8 Hz), **Depth**, **Delay** (2 – 20 ms: short is flanger-like, long is doubling), **Width** and **Mode** (Dual or Tri). |
@@ -382,6 +427,13 @@ miked cabinets:
 | **Hi-Fi Monitor** | Nearly neutral. |
 | **Radio** | Narrow and nasal. |
 | **Lo-Fi** | Small, crunchy and harsh. |
+
+**Load your own…** replaces the cabinet with an impulse response of yours (`.wav`, any sample rate, up to
+half a second; stereo files are mixed to mono). It adds no latency, is levelled automatically and is saved inside
+the project, so the project still opens where the file is missing. The **Own Cabinet** switch compares it with the
+chosen cabinet, and **Remove** takes it away. Mic Pos, Distance and Room do not act on it.
+
+![Your own cabinet](images/editor_own_cabinet.png)
 
 The plot shows the cabinet's frequency response and updates as you move the controls.
 
@@ -517,10 +569,11 @@ Click the preset name to open the browser:
 
 | Category | Presets |
 |---|---|
-| **Rhodes** | 1973 Suitcase Mk I · 1977 Stage Mk I (DI) · Silver Top '71 Sparkle · Mellow Ballad Mk I · Barking Mk I Overdrive · Bell Octave Tine · Herbie Funk Wah-Pan · Phase-90 Stage Funk |
+| **Rhodes** | 1973 Suitcase Mk I · 1977 Stage Mk I (DI) · Silver Top '71 Sparkle · Mellow Ballad Mk I · Barking Mk I Overdrive · Bell Octave Tine · Herbie Funk Wah-Pan · Phase-90 Stage Funk · 1980 Stage Mk II · 1984 Mk V |
 | **Wurlitzer** | 200A Factory (OpenWurli) · 200A Supertramp Stage · 200A Dry Session · 200A Cranked Bark · 200A Vibrato Lounge · 200A Tape Echo · 200A Psychedelic Phase |
 | **Dyno / Bells** | Dyno-My-Piano LA Bell · 80s Ballad Chorus EP · Dyno Tine Shimmer · Glass Tine |
 | **Hybrid / FX** | Hybrid: Tine into 200A · Hybrid: Reed into Suitcase · Reed on Magnetic, 200A Amp · Tine on Comb, Suitcase · Mu-Tron Funk Machine · Dub Echo Chamber · Ambient Tine Pad · Sub-Bark Bass EP · Lo-Fi Cassette Keys |
+| **Clav / Grand** | Clavinet D6 Funk · Clavinet Auto-Wah · Muted Clav Clicks · Clav Fuzz Riff · Electric Grand 1976 · 80s Grand & Chorus · Grand on the Edge · Pianet T · Pianet N Growl |
 
 **200A Factory (OpenWurli)** is OpenWurli's calibrated Wurlitzer with every control at its
 reference position — a good place to start for an authentic 200A.
@@ -541,7 +594,7 @@ reference position — a good place to start for an authentic 200A.
 - **Notes are placed at the exact sample** the host sends them in every format, so timing doesn't
   depend on the buffer size.
 - **Mod wheel** (CC 1) adds tremolo / vibrato depth.
-- **All 109 controls are automatable** from your DAW, including the three stage switches and every
+- **All 151 controls are automatable** from your DAW, including the three stage switches and every
   modulation slot. In **CLAP** hosts that support it (such as Bitwig), continuous controls also accept
   **host parameter modulation**: an offset added to the knob without moving it.
 - **MPE**, **pitch bend**, **aftertouch** and **tempo sync** are described in

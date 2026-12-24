@@ -20,6 +20,10 @@ endif()
 set(DSP_HEADERS
     src/dsp/PhsParameters.hpp
     src/dsp/PhsVoice.hpp
+    src/dsp/PhsStringPiano.hpp
+    src/dsp/PhsKeyVoicing.hpp
+    src/dsp/PhsConvolver.hpp
+    src/dsp/PhsPedal.hpp
     src/dsp/PhsEffects.hpp
     src/dsp/PhsSynthEngine.hpp
     src/dsp/PhsPresetManager.hpp
@@ -249,6 +253,10 @@ add_executable(test_phs_piano
     ${DSP_HEADERS}
 )
 target_link_libraries(test_phs_piano PRIVATE ${PLATFORM_LIBS})
+# Windows gives a program 1 MB of stack, macOS and Linux 8 MB. The tests keep whole plugins there
+if(MSVC)
+    target_link_options(test_phs_piano PRIVATE /STACK:8388608)
+endif()
 if(UNIX AND NOT APPLE)
     target_link_libraries(test_phs_piano PRIVATE dl pthread)
 endif()
