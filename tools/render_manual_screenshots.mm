@@ -1,7 +1,7 @@
 // Renders the screenshots used by docs/MANUAL.md and README.md (docs/images/).
 //
 // clang++ -std=c++17 -ObjC++ -fno-objc-arc -O2 -I. -DPHS_VIEW_CLASS_NAME=PhsEditorView_Docs \
-//     tools/render_manual_screenshots.mm src/gui/PhsCocoaView.mm src/gui/PhsEditor.cpp \
+//     tools/render_manual_screenshots.mm src/gui/PhsCocoaView.mm src/gui/PhsEditor.cpp src/gui/PhsEditorViews.cpp \
 //     -framework Cocoa -framework QuartzCore -o build/render_manual_screenshots
 // build/render_manual_screenshots docs/images
 #import <Cocoa/Cocoa.h>

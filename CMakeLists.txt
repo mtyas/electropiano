@@ -44,6 +44,7 @@ if(APPLE)
     set(GUI_SOURCES
         src/gui/PhsCocoaView.mm
         src/gui/PhsEditor.cpp
+        src/gui/PhsEditorViews.cpp
     )
     set(PLATFORM_LIBS
         "-framework Cocoa"
@@ -58,6 +59,7 @@ elseif(WIN32)
     set(GUI_SOURCES
         src/gui/PhsWin32View.cpp
         src/gui/PhsEditor.cpp
+        src/gui/PhsEditorViews.cpp
     )
     set(PLATFORM_LIBS
         gdi32
@@ -71,6 +73,7 @@ else() # Linux
     set(GUI_SOURCES
         src/gui/PhsX11View.cpp
         src/gui/PhsEditor.cpp
+        src/gui/PhsEditorViews.cpp
     )
     set(PLATFORM_LIBS
         ${X11_LIBRARIES}
@@ -267,6 +270,16 @@ add_executable(test_wurli_port tools/test_wurli_port.cpp ${DSP_HEADERS})
 # CPU benchmark and output-regression check (not a test: timings depend on the machine)
 add_executable(bench_engine tools/bench_engine.cpp ${DSP_HEADERS})
 
+# The editor without a window: every page drawn by the portable renderer, dragged and typed into
+add_executable(test_editor tools/test_editor.cpp src/gui/PhsEditor.cpp src/gui/PhsEditorViews.cpp ${DSP_HEADERS})
+if(MSVC)
+    target_link_options(test_editor PRIVATE /STACK:8388608)
+endif()
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_editor PRIVATE pthread)
+endif()
+
 enable_testing()
+add_test(NAME Editor COMMAND test_editor)
 add_test(NAME PassivityAndSpectralAnalysis COMMAND test_phs_piano)
 add_test(NAME OpenWurliPort COMMAND test_wurli_port)

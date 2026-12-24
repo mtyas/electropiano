@@ -1,3 +1,20 @@
+## electropiano, next version
+
+### The window
+- **See the modulation**: a blue ring on every knob that is being moved, and *Move with LFO 1* and others in its right-click menu.
+- **Pictures you can drag** for the pedal, envelope filter, phaser, chorus, microphone, reverb, echo, compressor and LFOs.
+- **Type any value**: click the number under a knob or beside a slider.
+- **Help** for every control when the mouse rests on it.
+- The pitch and modulation wheels follow your keyboard and can be dragged. They were only a drawing before.
+- Calmer colours, larger small print, and no more empty corners on the FX, Space and EQ pages.
+
+### Fixed
+- Clicking the number beside a slider moved the slider to its maximum.
+- Turning a knob with the mouse wheel couldn't be undone.
+- The EQ's read-out was drawn under its on / off switch, and values just below zero read "-0.0".
+
+---
+
 ## electropiano v0.85
 
 ### New instruments

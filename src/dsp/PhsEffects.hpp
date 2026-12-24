@@ -179,6 +179,10 @@ public:
     // amp stage's recent input / output peaks, for the editor
     float meterL() const { return meterL_; }
     float meterR() const { return meterR_; }
+    // Where the moving effects are right now, for the editor's pictures
+    float filterHz() const { return std::atan(wahG_) / (3.14159265f * dt_); }
+    float phaserHz(bool right) const { return phaserCenter_ * std::exp2(0.5f * phaserDepth_ * std::sin(6.2831853f * (phaserPhase_ + (right ? phaserSpread_ : 0.0f)))); }
+    float chorusPhase() const { return chorusPhase_; }
     float gainReductionDb() const { return compGrDb_; }
     float compLevelDb() const { return compLevelDb_; }
     float limiterReductionDb() const { return 20.0f * std::log10(limGain_ + 1e-9f); }

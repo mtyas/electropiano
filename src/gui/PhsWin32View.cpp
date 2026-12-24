@@ -120,7 +120,14 @@ LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (self && (wp & MK_LBUTTON)) {
                 self->editor->mouseDrag(logicalX(self, lp), logicalY(self, lp));
                 InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (self) {
+                self->editor->mouseMove(logicalX(self, lp), logicalY(self, lp)); // the timer repaints what this changes
+                TRACKMOUSEEVENT leave{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&leave);
             }
+            return 0;
+        case WM_MOUSELEAVE:
+            if (self) self->editor->mouseLeave();
             return 0;
         case WM_LBUTTONUP:
             if (self) {

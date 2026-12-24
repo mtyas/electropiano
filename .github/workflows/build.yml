@@ -64,7 +64,7 @@ jobs:
         run: |
           # Compiler errors are re-emitted as annotations so they are visible without signing in
           status=0
-          for t in electropiano_CLAP electropiano_VST3 electropiano_LV2 test_phs_piano test_wurli_port; do
+          for t in electropiano_CLAP electropiano_VST3 electropiano_LV2 test_phs_piano test_wurli_port test_editor; do
             cmake --build build --config Release --target $t 2>&1 | tee -a build.log || status=1
             [ "${PIPESTATUS[0]}" = 0 ] || status=1
           done
@@ -75,6 +75,7 @@ jobs:
         shell: bash
         run: |
           .github/scripts/run.sh ./build/Release/test_wurli_port.exe
+          .github/scripts/run.sh ./build/Release/test_editor.exe
           .github/scripts/run.sh ./build/Release/test_phs_piano.exe
 
       - name: Package
@@ -122,13 +123,14 @@ jobs:
         run: |
           # Compiler errors are re-emitted as annotations so they are visible without signing in
           set -o pipefail
-          cmake --build build --target electropiano_CLAP electropiano_VST3 electropiano_LV2 test_phs_piano test_wurli_port -j$(nproc) -- -k 2>&1 | tee build.log || {
+          cmake --build build --target electropiano_CLAP electropiano_VST3 electropiano_LV2 test_phs_piano test_wurli_port test_editor -j$(nproc) -- -k 2>&1 | tee build.log || {
             grep -E "error:" build.log | sort -u | head -40 | sed 's/^/::error::/'; exit 1; }
 
       - name: Test
         shell: bash
         run: |
           .github/scripts/run.sh ./build/test_wurli_port
+          .github/scripts/run.sh ./build/test_editor
           .github/scripts/run.sh ./build/test_phs_piano
 
       - name: Package

@@ -96,6 +96,8 @@ struct ScopeSnapshot {
     // matrix slot is adding to its target right now (normalised, after Easy Mod)
     float lfoPhase[2]{}, lfoValue[2]{};
     float slotMod[kNumModSlots]{};
+    float filterHz = 0.0f, phaserHz[2]{}, chorusPhase = 0.0f; // where the moving effects are (FX page)
+    float pitchBend = 0.0f, modWheel = 0.0f;                  // the wheels: -1..1 and 0..1
 };
 
 static_assert(std::is_trivially_copyable<ScopeSnapshot>::value, "the scope is published with memcpy");
@@ -1196,6 +1198,12 @@ private:
             scope_.lfoPhase[i] = lfoPhase_[i];
             scope_.lfoValue[i] = lfoValue_[i];
         }
+        scope_.pitchBend = mpeEnabled() ? chBend_[0] : globalBend_;
+        scope_.modWheel = modWheel_;
+        scope_.filterHz = effects_.filterHz();
+        scope_.phaserHz[0] = effects_.phaserHz(false);
+        scope_.phaserHz[1] = effects_.phaserHz(true);
+        scope_.chorusPhase = effects_.chorusPhase();
         for (float& v : scope_.slotMod) v = 0.0f;
         for (int i = 0; i < numSlots_; ++i) scope_.slotMod[slotIndex_[i]] = slotAmt_[i] * sourceValue(slotSrc_[i]);
     }
