@@ -178,18 +178,19 @@ struct PhsClapPlugin {
 
 // --- Audio Ports Extension ---
 static uint32_t CLAP_ABI audioPortsCount(const clap_plugin_t *, bool is_input) {
-    return is_input ? 0 : 1;
+    return is_input ? 0 : 3;
 }
 
 static bool CLAP_ABI audioPortsGet(const clap_plugin_t *,
                                    uint32_t index,
                                    bool is_input,
                                    clap_audio_port_info_t *info) {
-    if (is_input || index != 0 || !info) return false;
+    if (is_input || index > 2 || !info) return false;
     std::memset(info, 0, sizeof(*info));
-    info->id = 0;
-    std::snprintf(info->name, sizeof(info->name), "Main Output");
-    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
+    static const char *names[3] = {"Main Output", "Direct (before the amp)", "Mechanics"};
+    info->id = index;
+    std::snprintf(info->name, sizeof(info->name), "%s", names[index]);
+    info->flags = index == 0 ? static_cast<uint32_t>(CLAP_AUDIO_PORT_IS_MAIN) : 0u;
     info->channel_count = 2;
     info->port_type = CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
@@ -569,6 +570,15 @@ static clap_process_status CLAP_ABI pluginProcess(const clap_plugin_t *plugin, c
              : outL;
     }
 
+    // The separate outputs, where the host has connected them
+    phs::PhsSynthEngine::ExtraOutputs extra;
+    for (uint32_t b = 1; b < process->audio_outputs_count && b < 3; ++b) {
+        const auto &bus = process->audio_outputs[b];
+        if (!bus.data32) continue;
+        float **to = b == 1 ? extra.direct : extra.mechanics;
+        for (uint32_t c = 0; c < bus.channel_count && c < 2; ++c) to[c] = bus.data32[c];
+    }
+
     uint32_t curFrame = 0;
     uint32_t evIdx = 0;
 
@@ -590,7 +600,7 @@ static clap_process_status CLAP_ABI pluginProcess(const clap_plugin_t *plugin, c
         if (chunk > 0) {
             self->engine.processBlock(outL ? (outL + curFrame) : nullptr,
                                       outR ? (outR + curFrame) : nullptr,
-                                      static_cast<int>(chunk));
+                                      static_cast<int>(chunk), extra.at(static_cast<int>(curFrame)));
             curFrame = nextFrame;
         }
     }

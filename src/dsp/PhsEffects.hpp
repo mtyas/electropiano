@@ -4,6 +4,8 @@
 #include "wurli/WurliAmp.hpp"
 #include "PhsCabinet.hpp"
 #include "PhsReverb.hpp"
+#include "PhsConvolver.hpp"
+#include "PhsPedal.hpp"
 #include <cmath>
 #include <algorithm>
 #include <array>
@@ -41,6 +43,8 @@ public:
         amp200A_.prepare(fs_);
         cabinet_.prepare(fs_);
         cabModel_.prepare(fs_);
+        impulse_.prepare();
+        pedal_.prepare(fs_);
         meterDecay_ = std::exp(-1.0f / (0.30f * fs_));
         // Spring tank: two springs of different length, 32-stage dispersive allpass each
         const int springBase[2] = {static_cast<int>(0.0331f * fs_), static_cast<int>(0.0413f * fs_)};
@@ -137,6 +141,8 @@ public:
         meterL_ = meterR_ = satIn_ = satOut_ = 0.0f;
         compGrDb_ = 0.0f;
         cabModel_.reset();
+        impulse_.reset();
+        pedal_.reset();
         eqKey_ = -1.0f;
         for (auto& ch : eqBq_) for (auto& b : ch) b.reset();
         for (auto& a : eqActive_) a = false;
@@ -190,6 +196,10 @@ public:
     // Host tempo for the synced tremolo / phaser / echo (the engine updates it every block)
     void setTempo(float bpm) { bpm_ = std::clamp(bpm, 20.0f, 400.0f); }
 
+    // The user's own cabinet (an impulse response prepared for this sample rate), from any other thread
+    Convolver& impulse() { return impulse_; }
+    const Convolver& impulse() const { return impulse_; }
+
     void processStereoSample(float monoIn, const float* params, float modWheel, float& outL, float& outR) {
         processStereoSample(monoIn, 0.0f, params, modWheel, outL, outR);
     }
@@ -206,6 +216,9 @@ public:
         //    playing dynamics, in front of the amp like a pedal
         // =========================================================================
         float x = monoIn;
+        // A stomp box comes first, straight after the instrument
+        const int pedal = stepIndex(params[kParamPedalType], 3);
+        if (pedal != kPedalOff) x = pedal_.process(x, pedal, params[kParamPedalAmount], params[kParamPedalTone], params[kParamPedalLevel]);
         const float wahAmount = switchOn(params[kParamWahOn]) ? params[kParamWahAmount] : 0.0f;
         if (wahAmount > 0.001f) {
             if (params[kParamWahRelease] != wahReleaseParam_) {
@@ -261,7 +274,9 @@ public:
 
         // Speaker cabinet (OpenWurli speaker model; 0 = flat DI)
         const int cabType = stepIndex(params[kParamCabType], 9);
-        if (cabType == 0) {
+        if (impulse_.isReady() && switchOn(params[kParamCabIrOn])) {
+            ampOut = impulse_.process(ampOut);
+        } else if (cabType == 0) {
             cabinet_.setCharacter(params[kParamCabinet]);
             ampOut = static_cast<float>(cabinet_.process(ampOut));
         } else {
@@ -832,6 +847,8 @@ private:
 
     wurli::Amp200A amp200A_;
     wurli::Speaker cabinet_;
+    Convolver impulse_;
+    StompBox pedal_;
 
     std::vector<float> echoBufL_, echoBufR_;
     int echoLen_ = 0, echoWrite_ = 0;

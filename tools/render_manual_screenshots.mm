@@ -119,8 +119,8 @@ int main(int argc, char** argv) {
             playChord(engine, {40, 47, 52, 56, 59, 64});
             auto settle = [&]() { for (int i = 0; i < 40; ++i) engine.processBlock(l, r, 512); };
             settle();
-            // Page tab centres: Sound, Mod, Macros, FX, Space, EQ, Dynamics, Play
-            const float tabX[8] = {52, 116, 182, 243, 299, 355, 422, 494};
+            // Page tab centres: Sound, Mod, Macros, FX, Space, EQ, Dynamics, Keys, Play
+            const float tabX[9] = {52, 116, 182, 243, 299, 355, 422, 493, 548};
             auto page = [&](int i, const char* name) {
                 ed->mouseDown(tabX[i], 655, false, 20.0 + i);
                 settle();
@@ -137,20 +137,49 @@ int main(int argc, char** argv) {
             engine.setParamNormalized(kParamPhaserMix, 0.55f);
             engine.setParamNormalized(kParamPhaserStages, 0.5f);
             engine.setParamNormalized(kParamPhaserFeedback, 0.32f);
+            engine.setParamNormalized(kParamPedalType, 1 / 3.0f);
             engine.setParamNormalized(kParamChorusMix, 0.4f);
             engine.setParamNormalized(kParamChorusWidth, 0.75f);
             page(3, "editor_fx.png");
-            for (uint32_t id : {kParamWahAmount, kParamWahReso, kParamPhaserMix, kParamPhaserStages, kParamPhaserFeedback,
+            for (uint32_t id : {kParamPedalType, kParamWahAmount, kParamWahReso, kParamPhaserMix, kParamPhaserStages, kParamPhaserFeedback,
                                 kParamChorusMix, kParamChorusWidth}) {
                 engine.setParamNormalized(id, kParamMetadata[id].defaultValue);
             }
             page(4, "editor_space.png");
+            {
+                // The user's own cabinet: a short, coloured burst stands in for a measured one
+                std::vector<float> ir(4800);
+                float a = 0.0f, b = 0.0f;
+                uint32_t seed = 7;
+                for (size_t i = 0; i < ir.size(); ++i) {
+                    seed = seed * 1664525u + 1013904223u;
+                    const float white = (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f) * std::exp(-static_cast<float>(i) / 260.0f) * 0.5f + (i == 0 ? 6.0f : 0.0f);
+                    a += 0.42f * (white - a);
+                    b += 0.012f * (a - b);
+                    ir[i] = a - b;
+                }
+                std::string error;
+                engine.setCabinet(ImpulseResponse::fromSamples(ir, 48000.0, "Blue Combo SM57", error));
+                page(4, "editor_own_cabinet.png");
+                engine.setCabinet({});
+            }
             page(5, "editor_eq.png");
             page(6, "editor_dynamics.png");
+            // Keys: a Clavinet with a few uneven keys
+            engine.setParamNormalized(kParamKeyboard, 1 / 3.0f);
+            engine.setParamNormalized(kParamClavPickups, 1.0f);
+            engine.setParamNormalized(kParamClavTone, 0.5f);
+            engine.setParamNormalized(kParamMute, 0.2f);
+            for (int n = 21; n <= 108; ++n) engine.getKeyVoicing().set(kKeyLevel, n, 0.35f * std::sin(n * 0.21f) + (n % 7 == 0 ? 0.2f : 0.0f));
+            page(7, "editor_keys.png");
+            ed->mouseDown(tabX[0], 655, false, 41.0);
+            shoot(view, "editor_clavinet.png");
+            engine.getKeyVoicing().resetAll();
+            for (uint32_t id : {kParamKeyboard, kParamClavPickups, kParamClavTone, kParamMute}) engine.setParamNormalized(id, 0.0f);
             // Play: just intonation loaded (the tuning arrow), a played-in instrument, a little spread
             engine.setParamNormalized(kParamCondition, 0.35f);
             engine.setParamNormalized(kParamStereoSpread, 0.4f);
-            page(7, "editor_play.png");
+            page(8, "editor_play.png");
             ed->mouseDown(416, 566, false, 45.0);
             settle();
             shoot(view, "editor_play.png");

@@ -20,6 +20,10 @@ endif()
 set(DSP_HEADERS
     src/dsp/PhsParameters.hpp
     src/dsp/PhsVoice.hpp
+    src/dsp/PhsStringPiano.hpp
+    src/dsp/PhsKeyVoicing.hpp
+    src/dsp/PhsConvolver.hpp
+    src/dsp/PhsPedal.hpp
     src/dsp/PhsEffects.hpp
     src/dsp/PhsSynthEngine.hpp
     src/dsp/PhsPresetManager.hpp

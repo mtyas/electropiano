@@ -17,6 +17,8 @@
 // volts so that reed + electrostatic + 200A amp reproduces OpenWurli exactly.
 
 #include "PhsParameters.hpp"
+#include "PhsKeyVoicing.hpp"
+#include "PhsStringPiano.hpp"
 #include "wurli/WurliVoice.hpp"
 #include <cmath>
 #include <algorithm>
@@ -106,6 +108,8 @@ public:
         dcBlockX1_ = dcBlockY1_ = 0.0f;
         coeffsDirty_ = true;
         telemetry_ = {};
+        string_.reset();
+        mech_ = 0.0f;
     }
 
     // channel: MIDI channel the note arrived on (MPE gives each note its own); the expression
@@ -113,6 +117,9 @@ public:
     // True when a new strike of this note can hit the tine while it still rings, as on the
     // instrument (a tine-only voice that stays tine-only). Reeds are restarted instead.
     bool canRestrikeInPlace(int midiNote, const float* params) const {
+        const int keyboard = stepIndex(params[kParamKeyboard], 3);
+        if (keyboard != keyboard_) return false;
+        if (keyboard != kInstStages) return active_ && midiNote == midiNote_ && hasString_ && !stringDone_;
         return active_ && midiNote == midiNote_ && hasTine_ && !hasReed_ && !tineDone_ &&
                stepIndex(params[kParamResonator], 1) == 0 && params[kParamResMorph] <= 0.001f;
     }
@@ -129,7 +136,10 @@ public:
         sostenutoHeld_ = false;
         damperDepth_ = 0.0f;
         reedDamperDepth_ = 0.0f;
+        keyboard_ = stepIndex(params[kParamKeyboard], 3);
         setCondition(midiNote, params[kParamCondition]);
+        applyEra(keyboard_ == kInstStages ? stepIndex(params[kParamEra], 2) : 0);
+        applyKeyVoicing();
         channel_ = channel;
         bendTarget_ = bendCur_ = bendSemis;
         bendApplied_ = 0.0f;
@@ -164,17 +174,20 @@ public:
 
         // Morph: with the knob above zero the note runs both resonators (the chosen one is path 0,
         // the other path 1) and crossfades their pickup outputs, so it can sweep within the note
-        dual_ = params[kParamResMorph] > 0.001f;
-        hasReed_ = resonator_ == Resonator::Reed || dual_;
-        hasTine_ = resonator_ == Resonator::Tine || dual_;
+        hasString_ = keyboard_ != kInstStages;
+        stringDone_ = false;
+        dual_ = params[kParamResMorph] > 0.001f && !hasString_;
+        hasReed_ = (resonator_ == Resonator::Reed || dual_) && !hasString_;
+        hasTine_ = (resonator_ == Resonator::Tine || dual_) && !hasString_;
         tinePath_ = resonator_ == Resonator::Tine ? 0 : 1;
         reedPath_ = 1 - tinePath_;
+        if (hasString_) noteOnString(params, keepState);
         if (hasReed_) noteOnReed(params);
         if (hasTine_) noteOnTine(params, keepState); // last, so the tine's velocity shaping drives the action noise
 
         // Electrostatic pickup: the comb section and side of the band follow the note
         const int wMidi = std::clamp(midiNote, wurli::kMidiLo, wurli::kMidiHi);
-        for (int path = 0; path < (dual_ ? 2 : 1) && !keepState; ++path) {
+        for (int path = 0; path < (dual_ ? 2 : 1) && !keepState && !hasString_; ++path) {
             const double swingMm = path == reedPath_ ? reed_.swingMm() : 1.0;
             pp_[path].es.init(fs_, wMidi, swingMm, electrostaticRestMm(params[kParamPickupSymmetry]),
                               wurli::kCTotal * std::pow(2.0, (0.45 - params[kParamPickupResonance]) * 2.0));
@@ -188,6 +201,10 @@ public:
     void setKey(int key) { key_ = key; }
     // Microtuning: this note's offset from 12-TET in cents (set before noteOn)
     void setTuningCents(float cents) { tuningCents_ = cents; }
+    // Per-key voicing for this note (set before noteOn)
+    void setKeyValues(const KeyValues& k) { keyValues_ = k; }
+    // The last sample's action noise on its own, at full level
+    float mechanical() const { return mech_; }
     int getKey() const { return key_; }
     bool isKeyDown() const { return keyDown_; }
     bool isSostenutoHeld() const { return sostenutoHeld_; }
@@ -235,6 +252,8 @@ public:
             fmS_ = fmC_ = 0.0f;
         }
 
+        mech_ = 0.0f;
+        mechMain_ = params[kParamMechMain];
         const float yTine = (hasTine_ && !tineDone_) ? processTine(params) : 0.0f;
         const float yReed = (hasReed_ && !reedDone_) ? processReed(params) : 0.0f;
         float out;
@@ -242,9 +261,10 @@ public:
             const bool primaryReed = resonator_ == Resonator::Reed;
             out = primaryReed ? morphA_ * yReed + morphB_ * yTine : morphA_ * yTine + morphB_ * yReed;
         } else {
-            out = hasReed_ ? yReed : yTine;
+            out = hasString_ ? processString(params) : hasReed_ ? yReed : yTine;
         }
-        if ((!hasTine_ || tineDone_) && (!hasReed_ || reedDone_)) active_ = false;
+        if (levelGain_ != 1.0f) { out *= levelGain_; mech_ *= levelGain_; }
+        if ((!hasTine_ || tineDone_) && (!hasReed_ || reedDone_) && (!hasString_ || stringDone_)) active_ = false;
 
         const float yDc = out - dcBlockX1_ + dcBlockR_ * dcBlockY1_;
         dcBlockX1_ = out;
@@ -300,6 +320,7 @@ private:
         f0_ = f0Base_ * ratio;
         if (hasReed_) reed_.setPitchScale(reedPitchScale(bendCur_));
         if (hasTine_) updateTuning_ = true;
+        if (hasString_) string_.setFrequency(f0_);
     }
 
     // The reed's tables are built at A4 = 440 Hz: concert pitch, the key's condition and the bend
@@ -322,6 +343,115 @@ private:
         varGap_ = 0.25f * c * u(0x6A9);
         varToneBar_ = 0.35f * c * u(0x70BA2);
         varStrike_ = 0.15f * c * u(0x57121);
+    }
+
+    // The Rhodes through the years, against the Mk I: Mk II (1979) has plastic keys and harder tips,
+    // so it is tighter and brighter with less wood; Mk V (1984) has a longer hammer throw, a clean
+    // strong bass and a quiet action
+    void applyEra(int era) {
+        eraSwing_ = eraNoise_ = 1.0f;
+        if (era == 1) {
+            varHard_ += 0.10f;
+            varBell_ -= 0.05f;
+            varToneBar_ -= 0.12f;
+            varDecay_ *= 0.90f;
+            eraNoise_ = 0.55f;
+        } else if (era == 2) {
+            varHard_ += 0.05f;
+            varBell_ += 0.09f;
+            varToneBar_ += 0.06f;
+            varDecay_ *= 1.18f;
+            eraSwing_ = 1.28f;
+            eraNoise_ = 0.35f;
+        }
+    }
+
+    void applyKeyVoicing() {
+        const KeyValues& k = keyValues_;
+        levelGain_ = k.levelDb == 0.0f ? 1.0f : std::pow(10.0f, k.levelDb * 0.05f);
+        varCents_ += k.cents;
+        if (k.decay != 0.0f) varDecay_ *= std::exp2(k.decay);
+        if (k.tone != 0.0f) {
+            varBell_ += 0.35f * k.tone;
+            varHard_ += 0.25f * k.tone;
+            varGap_ += 0.15f * k.tone;
+        }
+    }
+
+    // =========================================================================
+    // Clavinet, electric grand, Pianet (PhsStringPiano.hpp)
+    // =========================================================================
+    StringSettings stringSettings(const float* params) const {
+        StringSettings s;
+        s.hardness = std::clamp(params[kParamHammerHardness] + varHard_, 0.0f, 1.0f);
+        s.decay = params[kParamTineDecay];
+        s.bright = std::clamp(params[kParamTineBell] + varBell_ + 0.5f * (qEff_ - params[kParamPickupResonance]), 0.0f, 1.0f);
+        s.detune = std::clamp(params[kParamToneBarCoupling] + varToneBar_, 0.0f, 1.0f);
+        s.cushion = params[kParamHammerHysteresis];
+        s.strike = std::clamp(params[kParamStrikePosition] + varStrike_, 0.0f, 1.0f);
+        s.mute = params[kParamMute];
+        s.material = params[kParamMaterial];
+        s.pickups = stepIndex(params[kParamClavPickups], 3);
+        s.rocker = stepIndex(params[kParamClavTone], 4);
+        s.decayMul = varDecay_;
+        return s;
+    }
+    static float stringKey(const StringSettings& s) {
+        return s.decay * 3.1f + s.bright * 7.7f + s.detune * 13.3f + s.cushion * 19.1f + s.strike * 29.7f + s.mute * 41.9f + s.material * 53.3f +
+               static_cast<float>(s.pickups * 101 + s.rocker * 511);
+    }
+    void noteOnString(const float* params, bool keepState) {
+        shapedVel_ = std::pow(velocity_, 2.0f - 1.6f * params[kParamVelocityCurve]);
+        updateExpressionTargets(params);
+        const StringSettings s = stringSettings(params);
+        stringKey_ = stringKey(s);
+        string_.noteOn(keyboard_, midiNote_, f0_, shapedVel_, fs_, s, keepState);
+    }
+    float processString(const float* params) {
+        if (stringDone_) return 0.0f;
+        if ((ageSamples_ & 255) == 0) {
+            const StringSettings s = stringSettings(params);
+            const float key = stringKey(s);
+            if (key != stringKey_) { stringKey_ = key; string_.setSettings(s, f0_); }
+        }
+        if (releasing_) {
+            if (damperAmount_ == 0.0f && damperDepth_ > 0.0f) string_.release(releaseVelocity_);
+            damperAmount_ = damperAmount_ < damperDepth_ ? std::min(damperDepth_, damperAmount_ + damperStep_) : std::max(damperDepth_, damperAmount_ - damperStep_);
+        } else {
+            damperAmount_ = std::max(0.0f, damperAmount_ - damperStep_);
+        }
+        float out = string_.process(damperAmount_ * damperAmount_ * string_.damperRate());
+        out += actionNoise(params);
+        telemetry_.totalHamiltonian = string_.energy();
+        telemetry_.dissipatedPower = telemetry_.inputPower = 0.0;
+        telemetry_.tipVelocity = telemetry_.tipDisplacement = out;
+        telemetry_.hammerCompression = 0.0f;
+        if (string_.isSilent() && (!releasing_ || releaseAgeSamples_ >= relTapLenSamples_)) stringDone_ = true;
+        return out;
+    }
+
+    // Mechanical action sounds: 110 Hz keybed thud + 920 Hz escapement click, damper tap on release
+    float actionNoise(const float* params) {
+        const float thumpParam = params[kParamKeyNoise];
+        const float damperParam = 2.0f * params[kParamDamperNoise];
+        float y = 0.0f;
+        if (thumpParam > 0.001f && ageSamples_ < thumpLenSamples_) {
+            const float tSec = static_cast<float>(ageSamples_) * dt_;
+            const float thud = std::exp(-tSec / 0.0095f) * std::sin(kTwoPi * 110.0f * tSec);
+            const float click = std::exp(-tSec / 0.0032f) * std::sin(kTwoPi * 920.0f * tSec);
+            y += eraNoise_ * (thumpParam * (0.06f + 0.20f * shapedVel_) * (0.75f * thud + 0.35f * click));
+        }
+        if (releasing_ && releaseAgeSamples_ < relTapLenSamples_) {
+            if (thumpParam * damperParam > 0.001f) {
+                const float tRel = static_cast<float>(releaseAgeSamples_) * dt_;
+                // The damper lands harder when the key is let go quickly
+                const float tapLevel = 0.035f * damperDepth_ * (0.4f + 1.2f * releaseVelocity_);
+                y += damperParam * (thumpParam * tapLevel * std::exp(-tRel / 0.0050f) * std::sin(kTwoPi * 380.0f * tRel));
+            }
+            ++releaseAgeSamples_;
+        }
+        mech_ += y;
+        return mechMain_ * y;
     }
 
     // Damper position for a released key (see noteOff)
@@ -368,7 +498,7 @@ private:
         // Contact duration: ~2.4 ms (soft) .. ~0.4 ms (hard, bright)
         const float velStiffening = std::pow(std::max(0.08f, shapedVel_), 0.28f);
         const float tauContact = ((0.00240f - 0.00198f * effHardness) / velStiffening) * std::pow(0.55f, keyScale_);
-        const float targetTipMm = 0.035f + (0.35f + 0.45f * (1.0f - 0.35f * touchParam)) * shapedVel_;
+        const float targetTipMm = (0.035f + (0.35f + 0.45f * (1.0f - 0.35f * touchParam)) * shapedVel_) * eraSwing_;
         const float totalImpulse = (massMode_[0] * targetTipMm * omegaMode_[0]) / cStrike_[0];
         const double vHammer0 = totalImpulse / (1.85 * mHammer_);
         const double xiNom = std::max(1e-4, (tauContact * vHammer0) / 2.94);
@@ -664,22 +794,9 @@ private:
 
         float out = runPickup(params, wBody, vTipNorm, tinePath_, false);
 
-        // Mechanical action sounds: 110 Hz keybed thud + 920 Hz escapement click, damper tap on release
-        const float thumpParam = params[kParamKeyNoise];
-        if (thumpParam > 0.001f && ageSamples_ < thumpLenSamples_) {
-            const float tSec = static_cast<float>(ageSamples_) * dt_;
-            const float thud = std::exp(-tSec / 0.0095f) * std::sin(kTwoPi * 110.0f * tSec);
-            const float click = std::exp(-tSec / 0.0032f) * std::sin(kTwoPi * 920.0f * tSec);
-            out += thumpParam * (0.06f + 0.20f * shapedVel_) * (0.75f * thud + 0.35f * click);
-        }
-        if (releasing_ && thumpParam > 0.001f && releaseAgeSamples_ < relTapLenSamples_) {
-            const float tRel = static_cast<float>(releaseAgeSamples_) * dt_;
-            // The damper lands harder when the key is let go quickly
-            const float tapLevel = 0.035f * damperDepth_ * (0.4f + 1.2f * releaseVelocity_);
-            out += thumpParam * tapLevel * std::exp(-tRel / 0.0050f) * std::sin(kTwoPi * 380.0f * tRel);
-            ++releaseAgeSamples_;
-        }
+        out += actionNoise(params);
         out *= releaseEnv_;
+        mech_ *= releaseEnv_;
 
         // The free hammer keeps its (constant) kinetic energy after it leaves the tine
         const double hammerEnergy = 0.5 * ph_ * ph_ / mHammer_ + (hammerDetached_ ? 0.0 : feltEnergy(xiPrev_));
@@ -708,11 +825,11 @@ private:
         shapedVel_ = static_cast<float>(vel);
         wurli::ReedVoicing v;
         // Every control sits at OpenWurli's calibration when at its default position
-        v.decayScale = std::pow(2.0, -(params[kParamTineDecay] - 0.65) * 4.0) / materialDecayMul(params[kParamMaterial]);
-        v.overtoneScale = std::pow(2.0, (params[kParamTineBell] - 0.55) * 5.0) * materialChimeMul(params[kParamMaterial]);
+        v.decayScale = std::pow(2.0, -(params[kParamTineDecay] - 0.65) * 4.0 - keyValues_.decay) / materialDecayMul(params[kParamMaterial]);
+        v.overtoneScale = std::pow(2.0, (params[kParamTineBell] - 0.55) * 5.0 + 1.5 * keyValues_.tone) * materialChimeMul(params[kParamMaterial]);
         v.noiseScale = std::clamp(params[kParamKeyNoise] / 0.30, 0.0, 3.5);
         v.damperScale = std::pow(2.0, (params[kParamHammerHysteresis] - 0.35) * 2.0);
-        v.dwellVelocityOffset = (params[kParamHammerHardness] - 0.48) * 0.8;
+        v.dwellVelocityOffset = (params[kParamHammerHardness] - 0.48) * 0.8 + 0.2 * keyValues_.tone;
         v.tipMassOffset = (params[kParamToneBarCoupling] - 0.55) * 0.12;
         noiseSeed_ = noiseSeed_ * 1664525u + 1013904223u + static_cast<uint32_t>(midiNote_);
         reed_.noteOn(midiNote_, vel, fs_, noiseSeed_, v);
@@ -982,6 +1099,15 @@ private:
     CoupledCoeffs coupled_{};
     UpperModeCoeffs up_{};
     std::array<float, kNumBeamModes> vTipWeight_{};
+
+    // Clavinet, electric grand, Pianet
+    StringBank string_;
+    int keyboard_ = 0;
+    bool hasString_ = false, stringDone_ = false;
+    float stringKey_ = 0.0f;
+    float eraSwing_ = 1.0f, eraNoise_ = 1.0f;
+    KeyValues keyValues_;
+    float levelGain_ = 1.0f, mech_ = 0.0f, mechMain_ = 1.0f;
 
     // Reed
     wurli::ReedExciter reed_;

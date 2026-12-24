@@ -290,18 +290,24 @@ private:
             [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]]];
         };
         host.requestZoom = [self](float z) { [self applyZoom:z]; };
-        host.chooseTuningFile = []() -> std::string {
+        const auto choose = [](NSString* message, NSArray* types) -> std::string {
             NSOpenPanel* panel = [NSOpenPanel openPanel];
             [panel setCanChooseFiles:YES];
             [panel setCanChooseDirectories:NO];
             [panel setAllowsMultipleSelection:NO];
-            [panel setMessage:@"Choose a Scala tuning (.scl). A .kbm of the same name is used as its keyboard mapping."];
+            [panel setMessage:message];
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            [panel setAllowedFileTypes:@[@"scl"]];
+            [panel setAllowedFileTypes:types];
 #pragma clang diagnostic pop
             if ([panel runModal] != NSModalResponseOK || [[panel URLs] count] == 0) return {};
             return std::string([[[[panel URLs] objectAtIndex:0] path] UTF8String]);
+        };
+        host.chooseTuningFile = [choose]() {
+            return choose(@"Choose a Scala tuning (.scl). A .kbm of the same name is used as its keyboard mapping.", @[@"scl"]);
+        };
+        host.chooseImpulseFile = [choose]() {
+            return choose(@"Choose the impulse response of a cabinet (.wav). It is saved with the project.", @[@"wav"]);
         };
         zoom_ = static_cast<float>(frame.size.width / phs::kEditorWidth);
         editor_ = std::make_unique<phs::gui::Editor>(engine, std::move(host));

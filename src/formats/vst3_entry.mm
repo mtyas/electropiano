@@ -295,21 +295,22 @@ public:
     tresult SMTG_API setIoMode(IoMode) override { return kResultOk; }
 
     int32 SMTG_API getBusCount(MediaType type, BusDirection dir) override {
-        if (type == kAudio && dir == kOutput) return 1;
+        if (type == kAudio && dir == kOutput) return kNumOutputs;
         if (type == kEvent && dir == kInput) return 1;
         return 0;
     }
 
     tresult SMTG_API getBusInfo(MediaType type, BusDirection dir, int32 index, BusInfo& bus) override {
-        if (index != 0) return kInvalidArgument;
+        if (index < 0 || index >= getBusCount(type, dir)) return kInvalidArgument;
         std::memset(&bus, 0, sizeof(bus));
         if (type == kAudio && dir == kOutput) {
             bus.mediaType = kAudio;
             bus.direction = kOutput;
             bus.channelCount = 2;
-            copyAsciiToUtf16(bus.name, "Stereo Out", 128);
-            bus.busType = kMain;
-            bus.flags = BusInfo::kDefaultActive;
+            static const char* names[kNumOutputs] = {"Stereo Out", "Direct (before the amp)", "Mechanics"};
+            copyAsciiToUtf16(bus.name, names[index], 128);
+            bus.busType = index == 0 ? kMain : kAux;
+            bus.flags = index == 0 ? BusInfo::kDefaultActive : 0;
             return kResultOk;
         }
         if (type == kEvent && dir == kInput) {
@@ -328,8 +329,8 @@ public:
         return kNotImplemented;
     }
 
-    tresult SMTG_API activateBus(MediaType, BusDirection, int32 index, TBool) override {
-        return (index == 0) ? kResultOk : kInvalidArgument;
+    tresult SMTG_API activateBus(MediaType type, BusDirection dir, int32 index, TBool) override {
+        return (index >= 0 && index < getBusCount(type, dir)) ? kResultOk : kInvalidArgument;
     }
 
     tresult SMTG_API setActive(TBool state) override {
@@ -363,15 +364,15 @@ public:
     tresult SMTG_API setBusArrangements(SpeakerArrangement* inputs, int32 numIns,
                                         SpeakerArrangement* outputs, int32 numOuts) override {
         (void)inputs;
-        if (numIns != 0 || numOuts != 1 || !outputs) return kResultFalse;
-        if (outputs[0] != kSpeakerArrStereo && outputs[0] != kSpeakerArrMono) return kResultFalse;
-        outArr_ = outputs[0];
+        if (numIns != 0 || numOuts < 1 || numOuts > kNumOutputs || !outputs) return kResultFalse;
+        for (int32 i = 0; i < numOuts; ++i) if (outputs[i] != kSpeakerArrStereo && outputs[i] != kSpeakerArrMono) return kResultFalse;
+        for (int32 i = 0; i < numOuts; ++i) outArr_[i] = outputs[i];
         return kResultTrue;
     }
 
     tresult SMTG_API getBusArrangement(BusDirection dir, int32 index, SpeakerArrangement& arr) override {
-        if (dir == kOutput && index == 0) {
-            arr = outArr_;
+        if (dir == kOutput && index >= 0 && index < kNumOutputs) {
+            arr = outArr_[index];
             return kResultOk;
         }
         return kInvalidArgument;
@@ -589,13 +590,19 @@ public:
             outL = data.outputs[0].channelBuffers32[0];
             outR = (data.outputs[0].numChannels > 1) ? data.outputs[0].channelBuffers32[1] : outL;
         }
+        // The separate outputs, where the host has connected them
+        phs::PhsSynthEngine::ExtraOutputs extra;
+        for (int32 b = 1; b < std::min(data.numOutputs, kNumOutputs); ++b) {
+            if (!data.outputs || !data.outputs[b].channelBuffers32) continue;
+            float** to = b == 1 ? extra.direct : extra.mechanics;
+            for (int32 c = 0; c < std::min<int32>(2, data.outputs[b].numChannels); ++c) to[c] = data.outputs[b].channelBuffers32[c];
+        }
         int idx = 0;
         int32 cur = 0;
         while (cur < numSamples) {
             while (idx < numTimed_ && timed_[idx].offset <= cur) applyTimedEvent(timed_[idx++]);
             const int32 next = idx < numTimed_ ? timed_[idx].offset : numSamples;
-            if (outL) engine_.processBlock(outL + cur, outR + cur, next - cur);
-            else engine_.processBlock(nullptr, nullptr, next - cur);
+            engine_.processBlock(outL ? outL + cur : nullptr, outR ? outR + cur : nullptr, next - cur, extra.at(cur));
             cur = next;
         }
         while (idx < numTimed_) applyTimedEvent(timed_[idx++]);
@@ -604,6 +611,7 @@ public:
             // While idle the engine writes exact zeros, so downstream processing can be skipped
             data.outputs[0].silenceFlags = engine_.isIdle() ? ((1ull << data.outputs[0].numChannels) - 1) : 0;
         }
+        for (int32 b = 1; b < data.numOutputs && data.outputs; ++b) data.outputs[b].silenceFlags = engine_.isIdle() ? ((1ull << data.outputs[b].numChannels) - 1) : 0;
         return kResultOk;
     }
 
@@ -749,7 +757,8 @@ private:
     TimedEvent timed_[kMaxTimedEvents];
     int numTimed_ = 0;
     std::atomic<double> midiValues_[kNumMidiParams];
-    SpeakerArrangement outArr_ = kSpeakerArrStereo;
+    static constexpr int32 kNumOutputs = 3;
+    SpeakerArrangement outArr_[kNumOutputs] = {kSpeakerArrStereo, kSpeakerArrStereo, kSpeakerArrStereo};
     IComponentHandler* componentHandler_ = nullptr;
 };
 

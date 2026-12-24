@@ -36,6 +36,8 @@ struct EditorHost {
     std::function<void(float zoom)> requestZoom;
     // Shows a file chooser for a Scala file; returns the path, or "" (absent where unsupported)
     std::function<std::string()> chooseTuningFile;
+    // The same for an impulse response (.wav)
+    std::function<std::string()> chooseImpulseFile;
 };
 
 enum class Key { Escape, Enter, Backspace };
@@ -71,7 +73,7 @@ private:
     enum class PanelKind { Resonator, Pickup, Amp, EnvFilter, Phaser, Chorus, Echo, Reverb, Output };
     struct Knob { uint32_t paramId; Rect rect; float radius; bool bipolar; };
     struct Panel { Rect rect; PanelKind kind; };
-    struct Stages { bool reed = false, electrostatic = false, amp200A = false; };
+    struct Stages { bool reed = false, electrostatic = false, amp200A = false; int keyboard = 0; };
     struct MenuItem { std::string label; int action; };
 
     void layout();
@@ -104,6 +106,10 @@ private:
     void setEqNode(int band, float x, float y);
     void drawLabPlay(Canvas& c, const Rect& area);
     bool mouseDownPlay(float x, float y);
+    void drawLabKeys(Canvas& c, const Rect& area);
+    bool mouseDownKeys(float x, float y, bool toZero);
+    bool mouseDownSpace(float x, float y);
+    void paintKeys(float x, float y);
     void refreshTunings();
     void selectTuning(int index);
     void drawMeter(Canvas& c, const Rect& r, float level01, bool reverse = false);
@@ -172,7 +178,7 @@ private:
 
     // Preset browser (tab 6 = favourites; typing filters the list)
     bool browserOpen_ = false;
-    Rect browserRect_{}, browserClose_{}, browserSave_{}, browserDelete_{}, tabRects_[7]{}, searchRect_{};
+    Rect browserRect_{}, browserClose_{}, browserSave_{}, browserDelete_{}, tabRects_[8]{}, searchRect_{};
     bool favoritesOnly_ = false;
     std::string search_;
     PresetCategory category_ = PresetCategory::All;
@@ -191,8 +197,8 @@ private:
     // Modulation & expression panel
     struct Stepper { uint32_t paramId; Rect rect; };
     struct Slider { uint32_t paramId; Rect rect; };
-    enum Page { kPageSound, kPageMod, kPageMacros, kPageFx, kPageSpace, kPageEq, kPageDynamics, kPagePlay, kNumPages };
-    static constexpr float kPageTabWidths[kNumPages] = {72.0f, 56.0f, 76.0f, 46.0f, 66.0f, 46.0f, 88.0f, 56.0f};
+    enum Page { kPageSound, kPageMod, kPageMacros, kPageFx, kPageSpace, kPageEq, kPageDynamics, kPageKeys, kPagePlay, kNumPages };
+    static constexpr float kPageTabWidths[kNumPages] = {72.0f, 56.0f, 76.0f, 46.0f, 66.0f, 46.0f, 88.0f, 54.0f, 56.0f};
     int page_ = kPageSound;
     Rect pageTabs_[kNumPages]{};
     float pageBarY_ = 640.0f;
@@ -221,6 +227,19 @@ private:
     Rect menuRect_{};
     uint32_t menuParam_ = 0;
     std::vector<MenuItem> menuItems_;
+
+    // Keys page: the field shown, the plot being painted and the last key touched by the drag
+    int keyField_ = 0, paintNote_ = -1;
+    bool painting_ = false, paintZero_ = false;
+    float paintValue_ = 0.0f;
+    Rect keyPlot_{}, keyTabs_[4]{}, keyReset_{}, velLearn_{};
+    std::string velMessage_;
+
+    // Space page: the user's own cabinet
+    Rect irLoad_{}, irRemove_{};
+    std::string irError_;
+    uint32_t irCurveFor_ = 0xFFFFFFFFu;
+    float irCurve_[241]{};
 
     // Play page: tuning list and zoom
     std::vector<TuningEntry> tunings_;
