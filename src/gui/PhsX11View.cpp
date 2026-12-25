@@ -169,7 +169,12 @@ void eventLoop(X11Editor* e) {
                     if (ev.xmotion.state & Button1Mask) {
                         e->editor->mouseDrag(lx(ev.xmotion.x), ly(ev.xmotion.y));
                         needsPaint = true;
+                    } else {
+                        e->editor->mouseMove(lx(ev.xmotion.x), ly(ev.xmotion.y));
                     }
+                    break;
+                case LeaveNotify:
+                    e->editor->mouseLeave();
                     break;
                 case ButtonRelease:
                     if (ev.xbutton.button == Button1) {
@@ -216,7 +221,7 @@ Window createPhsX11EditorView(Window parent, PhsSynthEngine* engine, ParamChange
     const int screen = DefaultScreen(dpy);
     e->win = XCreateSimpleWindow(dpy, parent, 0, 0, scaledEditorWidth(zoom), scaledEditorHeight(zoom), 0,
                                  BlackPixel(dpy, screen), BlackPixel(dpy, screen));
-    XSelectInput(dpy, e->win, ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | KeyPressMask | StructureNotifyMask);
+    XSelectInput(dpy, e->win, ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask | KeyPressMask | StructureNotifyMask);
     e->gc = XCreateGC(dpy, e->win, 0, nullptr);
 
     gui::EditorHost host;

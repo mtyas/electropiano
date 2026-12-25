@@ -529,7 +529,7 @@ static constexpr uint32_t kModDestParam[kNumModDests] = {
 inline uint32_t modDestParam(float norm) { return kModDestParam[stepIndex(norm, kNumModDests - 1)]; }
 inline float modAmount(float norm) { return (norm - 0.5f) * 2.0f; }                    // -1 .. +1
 
-inline void formatParamDisplay(uint32_t id, float n, char* out, size_t size) {
+inline void formatParamValue(uint32_t id, float n, char* out, size_t size) {
     switch (id) {
         case kParamModelType: {
             const char* names[4] = {"Rhodes Mk I", "Rhodes Dyno", "Wurlitzer 200A", "Hybrid"};
@@ -666,6 +666,19 @@ inline void formatParamDisplay(uint32_t id, float n, char* out, size_t size) {
             return;
         default: std::snprintf(out, size, "%.0f%%", n * 100.0f); return;
     }
+}
+
+// The text of a value. One that rounds to zero from below reads "0.0" or "+0.0", never "-0.0"
+inline void formatParamDisplay(uint32_t id, float n, char* out, size_t size) {
+    formatParamValue(id, n, out, size);
+    if (out[0] != '-') return;
+    const char* c = out + 1;
+    while (*c == '0' || *c == '.') ++c;
+    if (c == out + 1 || (*c >= '1' && *c <= '9')) return;
+    char top[64];
+    formatParamValue(id, 1.0f, top, sizeof(top));
+    if (top[0] == '+') out[0] = '+';
+    else std::memmove(out, out + 1, std::strlen(out));
 }
 
 // The number in a displayed or typed value, with kHz and s brought to Hz and ms

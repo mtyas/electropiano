@@ -54,6 +54,9 @@ public:
     void mouseDown(float x, float y, bool fine, double timeSec);
     void mouseDrag(float x, float y);
     void mouseUp(float x, float y);
+    // The mouse moving with no button down, and leaving the editor: help and highlights
+    void mouseMove(float x, float y);
+    void mouseLeave();
     void rightMouseDown(float x, float y);
     void scroll(float x, float y, float deltaLines);
     bool keyChar(uint32_t codepoint);
@@ -70,11 +73,17 @@ public:
     float zoom() const { return zoom_; }
 
 private:
+    friend struct EditorTest;
     enum class PanelKind { Resonator, Pickup, Amp, EnvFilter, Phaser, Chorus, Echo, Reverb, Output };
     struct Knob { uint32_t paramId; Rect rect; float radius; bool bipolar; };
     struct Panel { Rect rect; PanelKind kind; };
     struct Stages { bool reed = false, electrostatic = false, amp200A = false; int keyboard = 0; };
     struct MenuItem { std::string label; int action; };
+    // A point on a picture that sets one or two parameters when it is dragged. norm turns a
+    // position on the picture into a parameter's 0..1
+    using ToNorm = std::function<float(float)>;
+    struct Pad { Rect hit; float hx, hy; uint32_t idX, idY; ToNorm normX, normY; const char* help; };
+    struct Tip { Rect anchor{}; std::string title, text; uint32_t param = kNumParams; };
 
     void layout();
     Stages stages() const;
@@ -95,6 +104,38 @@ private:
     void drawLabMacros(Canvas& c, const Rect& area);
     void drawLabFx(Canvas& c, const Rect& area);
     void drawLfoView(Canvas& c, const Rect& r, int lfo);
+    // Pictures (PhsEditorViews.cpp)
+    float norm(uint32_t id) const { return engine_ ? engine_->getParamNormalized(id) : kParamMetadata[id].defaultValue; }
+    void drawPlot(Canvas& c, const Rect& r) const;
+    void addPad(Canvas& c, const Rect& hit, float hx, float hy, uint32_t idX, ToNorm normX, uint32_t idY, ToNorm normY, const char* help);
+    int padAt(float x, float y) const;
+    bool mouseDownPads(float x, float y, bool fine, double timeSec);
+    void dragPad(float x, float y);
+    void drawPedalView(Canvas& c, const Rect& r);
+    void drawFilterView(Canvas& c, const Rect& r);
+    void drawPhaserView(Canvas& c, const Rect& r);
+    void drawChorusView(Canvas& c, const Rect& r);
+    void drawMicView(Canvas& c, const Rect& r, bool enabled);
+    void drawReverbView(Canvas& c, const Rect& r);
+    void drawEchoView(Canvas& c, const Rect& r);
+    // Modulation: what every parameter is being moved by right now, and by how much at most
+    void readModulation();
+    int knobLook(uint32_t id) const;
+    std::string modulationText(uint32_t id) const;
+    void assignModulation(uint32_t id, int source);
+    void removeModulation(uint32_t id);
+    // Help for whatever is under the mouse
+    bool tipAt(float x, float y, Tip& out) const;
+    void hideTip();
+    void drawTip(Canvas& c);
+    // Typing a value
+    bool parseValue(uint32_t id, const std::string& text, float& out) const;
+    void startTyping(uint32_t id, const Rect& where);
+    void finishTyping(bool keep);
+    void drawTyping(Canvas& c);
+    Rect valueRect(uint32_t id) const;
+    void setWheel(int wheel, float y);
+    void noteScroll(uint32_t id);
     void drawLabSpace(Canvas& c, const Rect& area);
     void drawLabEq(Canvas& c, const Rect& area);
     void drawLabDynamics(Canvas& c, const Rect& area);
@@ -257,6 +298,32 @@ private:
     bool abValid_[2] = {false, false};
     int abSlot_ = 0;
     void switchAb(int slot);
+
+    // Pictures' points, rebuilt as they are drawn
+    std::vector<Pad> pads_;
+    int draggedPad_ = -1;
+    float padFromX_ = 0.0f, padFromY_ = 0.0f, padMouseX_ = 0.0f, padMouseY_ = 0.0f;
+
+    // Modulation, refreshed by readModulation(); knobDrawn_ is how each knob was last drawn
+    float modDelta_[kNumParams]{}, modUp_[kNumParams]{}, modDown_[kNumParams]{};
+    bool modOn_[kNumParams]{};
+    int knobDrawn_[kNumParams]{};
+
+    // Help under the mouse
+    Tip tip_;
+    bool tipReady_ = false, tipShown_ = false;
+    double tipSince_ = 0.0;
+    float mouseX_ = -1.0f, mouseY_ = -1.0f;
+
+    // Typing a value into a knob or slider
+    uint32_t typingParam_ = kNumParams, typeCandidate_ = kNumParams;
+    Rect typingRect_{};
+    std::string typingText_;
+    bool typingFresh_ = false, pressMoved_ = false;
+    float pressX_ = 0.0f, pressY_ = 0.0f;
+    int draggedWheel_ = -1; // 0 pitch, 1 modulation
+    uint32_t scrolled_ = kNumParams;
+    double scrolledAt_ = 0.0;
 
     // Interaction
     int draggedKnob_ = -1;

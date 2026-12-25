@@ -28,6 +28,7 @@ lv2:  configure ; $(CMAKE) --build $(BUILD_DIR) --target electropiano_LV2 -j$(JO
 # The format tests load the bundles from ./build, so they run from the repository root
 test: all
 	./$(BUILD_DIR)/test_wurli_port
+	./$(BUILD_DIR)/test_editor
 	./$(BUILD_DIR)/test_phs_piano
 
 # CPU benchmark and output-regression check (see tools/bench_engine.cpp)

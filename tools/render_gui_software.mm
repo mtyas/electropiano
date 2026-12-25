@@ -1,7 +1,7 @@
 // Renders the shared editor through the portable software canvas (the Windows / Linux
 // renderer) into PNG files, so their look can be checked on any machine.
 //
-// clang++ -std=c++17 -ObjC++ -O2 tools/render_gui_software.mm src/gui/PhsEditor.cpp \
+// clang++ -std=c++17 -ObjC++ -O2 tools/render_gui_software.mm src/gui/PhsEditor.cpp src/gui/PhsEditorViews.cpp \
 //     -framework Cocoa -o build/render_gui_software && build/render_gui_software <outdir>
 #import <Cocoa/Cocoa.h>
 #include "../src/dsp/PhsSynthEngine.hpp"

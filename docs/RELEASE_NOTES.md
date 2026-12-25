@@ -1,5 +1,13 @@
 ## electropiano v0.85
 
+### The window
+- **See the modulation**: a blue ring on every knob that is being moved, and *Move with LFO 1* and others in its right-click menu.
+- **Pictures you can drag** for the pedal, envelope filter, phaser, chorus, microphone, reverb, echo, compressor and LFOs.
+- **Type any value**: click the number under a knob or beside a slider.
+- **Help** for every control when the mouse rests on it.
+- The pitch and modulation wheels follow your keyboard and can be dragged. They were only a drawing before.
+- Calmer colours, larger small print, and no more empty corners on the FX, Space and EQ pages.
+
 ### New instruments
 - **Clavinet** with its pickup and filter rockers and mute, **electric grand** and **Pianet**, on the new
   **Keys** page, and the Rhodes **Mk II** and **Mk V**. Eleven new presets.
@@ -15,6 +23,9 @@
 - Two more stereo outputs in VST3 and CLAP: **Direct** (before the amp) and **Mechanics**.
 
 ### Fixed
+- Clicking the number beside a slider moved the slider to its maximum.
+- Turning a knob with the mouse wheel couldn't be undone.
+- The EQ's read-out was drawn under its on / off switch, and values just below zero read "-0.0".
 - **MIDI controllers did nothing** once mapped to a knob, the factory mappings (CC 71, 74, 91, 92, 93)
   included.
 
@@ -73,9 +84,9 @@ controls and your own tunings.
 
 | File | Contents |
 |---|---|
-| `electropiano-v0.84-macOS-Universal.zip` | CLAP, VST3, AU, LV2, standalone app (Apple Silicon + Intel) |
-| `electropiano-v0.84-Windows-x64.zip` | CLAP, VST3, LV2 |
-| `electropiano-v0.84-Linux-x64.tar.gz` | CLAP, VST3, LV2 (X11) |
+| `electropiano-v0.85-macOS-Universal.zip` | CLAP, VST3, AU, LV2, standalone app (Apple Silicon + Intel) |
+| `electropiano-v0.85-Windows-x64.zip` | CLAP, VST3, LV2 |
+| `electropiano-v0.85-Linux-x64.tar.gz` | CLAP, VST3, LV2 (X11) |
 
 Installation and every control are explained in the
 [user manual](https://github.com/mtyas/electropiano/blob/main/docs/MANUAL.md). The macOS builds are

@@ -39,6 +39,8 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
   Amp (Suitcase / 200A circuit), mixed freely.
 - **100+ controls** across nine pages, with labels and read-outs that follow the stages you
   choose: hammer, tine/reed, pickup geometry, amp, envelope filter, phaser, chorus, tape echo, reverb.
+- **Knobs that show what happens** — rings for the modulation, pictures you can drag, values you can
+  type, help for every control, and pitch and mod wheels beside the keyboard.
 - **Easy controls** — **Decay**, **Tone**, **Drive** and **Mod** knobs beside the keyboard, each
   moving every setting behind one idea at once; the knobs they move show where they've been taken.
 - **Effects in depth** — an FX page with an overdrive, fuzz or wah pedal, a multi-mode envelope filter (resonance, release,

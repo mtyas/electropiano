@@ -1,6 +1,8 @@
 #include "PhsEditor.hpp"
+#include "PhsTheme.hpp"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,54 +14,8 @@ namespace phs::gui {
 
 namespace {
 
-// -----------------------------------------------------------------------------
-// Theme: one neutral graphite palette with a single warm amber accent
-// -----------------------------------------------------------------------------
-constexpr Color kBgTop       = {0.090f, 0.098f, 0.114f, 1.0f};
-constexpr Color kBgBottom    = {0.055f, 0.060f, 0.071f, 1.0f};
-constexpr Color kHeaderBg    = {0.043f, 0.047f, 0.055f, 1.0f};
-constexpr Color kPanelBg     = {0.110f, 0.118f, 0.137f, 1.0f};
-constexpr Color kPanelTop    = {0.122f, 0.130f, 0.151f, 1.0f};
-constexpr Color kPanelBorder = {0.190f, 0.204f, 0.231f, 1.0f};
-constexpr Color kInsetBg     = {0.035f, 0.039f, 0.047f, 1.0f};
-constexpr Color kHairline    = {0.160f, 0.172f, 0.196f, 1.0f};
-constexpr Color kTextPrimary = {0.900f, 0.910f, 0.925f, 1.0f};
-constexpr Color kTextMuted   = {0.560f, 0.585f, 0.625f, 1.0f};
-constexpr Color kTextDim     = {0.400f, 0.420f, 0.455f, 1.0f};
-constexpr Color kAccent      = {0.965f, 0.659f, 0.271f, 1.0f};
-constexpr Color kLearn       = {0.380f, 0.760f, 1.000f, 1.0f};
-constexpr Color kArcTrack    = {0.070f, 0.075f, 0.090f, 1.0f};
-constexpr Color kBlack       = {0.0f, 0.0f, 0.0f, 1.0f};
-
-constexpr TextStyle kBrand{17.0f, Weight::Semibold, -0.2f};
-constexpr TextStyle kBrandBy{10.0f, Weight::Medium};
-constexpr TextStyle kModelName{8.5f, Weight::Medium, 1.0f};
-constexpr TextStyle kSegment{11.0f, Weight::Medium};
-constexpr TextStyle kSegmentOn{11.0f, Weight::Semibold};
-constexpr TextStyle kPresetName{11.5f, Weight::Medium};
-constexpr TextStyle kButton{10.0f, Weight::Semibold, 0.4f};
-constexpr TextStyle kPanelTitle{9.0f, Weight::Semibold, 1.2f};
-constexpr TextStyle kKnobLabel{10.5f, Weight::Medium};
-constexpr TextStyle kKnobValue{10.0f, Weight::Medium, 0.0f, true};
-constexpr TextStyle kLearning{8.5f, Weight::Semibold, 0.8f};
-constexpr TextStyle kCcTag{7.5f, Weight::Semibold, 0.3f};
-constexpr TextStyle kSustain{8.0f, Weight::Semibold, 0.8f};
-constexpr TextStyle kWheelLabel{7.5f, Weight::Semibold, 0.6f};
-constexpr TextStyle kStripOption{10.5f, Weight::Medium};
-constexpr TextStyle kStripOptionOn{10.5f, Weight::Semibold};
-constexpr TextStyle kModalTitle{15.0f, Weight::Semibold};
-constexpr TextStyle kListItem{11.5f, Weight::Regular};
-constexpr TextStyle kListItemOn{11.5f, Weight::Semibold};
-constexpr TextStyle kModalButton{11.0f, Weight::Medium};
-constexpr TextStyle kAboutBy{10.5f, Weight::Medium};
-constexpr TextStyle kAboutHead{11.5f, Weight::Semibold};
-constexpr TextStyle kAboutBody{10.5f, Weight::Regular};
-constexpr TextStyle kLinkTitle{10.5f, Weight::Semibold};
-constexpr TextStyle kLinkSub{9.0f, Weight::Regular};
-constexpr TextStyle kTextField{12.0f, Weight::Regular};
-
-constexpr float kArcInset = 5.5f; // value arc sits this far outside the knob body
-constexpr Color kBandColor[4] = {{0.38f, 0.76f, 1.0f, 1.0f}, {0.45f, 0.85f, 0.55f, 1.0f}, kAccent, {0.95f, 0.45f, 0.62f, 1.0f}};
+constexpr double kTipDelay = 0.5;
+double nowSeconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // Smoothed magnitude spectrum (dBFS) of the last `n` output samples at kPts log-spaced points, 20 Hz .. 20 kHz
 void computeSpectrumDb(const float* ring, uint32_t pos, int n, float fs, float* outDb, int pts) {
@@ -95,7 +51,6 @@ void computeSpectrumDb(const float* ring, uint32_t pos, int n, float fs, float* 
         outDb[j] = 20.0f * std::log10(m * 4.0f / n + 1e-9f);
     }
 }
-constexpr float kPi = 3.14159265358979f;
 
 // Keyboard geometry (49 keys, C2..C6; the Easy knobs sit to its right)
 constexpr int kKbStartNote = 36;
@@ -107,7 +62,7 @@ constexpr bool kIsBlackKey[12] = {false, true, false, true, false, false, true, 
 constexpr PresetCategory kTabCategory[7] = {PresetCategory::All, PresetCategory::RhodesVintage, PresetCategory::Wurlitzer, PresetCategory::DynoMod80s,
                                              PresetCategory::AmbientFX, PresetCategory::OtherKeyboards, PresetCategory::User};
 
-enum MenuAction { kMenuLearn, kMenuForget, kMenuReset };
+enum MenuAction { kMenuLearn, kMenuForget, kMenuReset, kMenuType, kMenuShowMatrix, kMenuUnmodulate, kMenuModulate = 100 };
 enum Icon { kIconNone, kIconUndo, kIconRedo, kIconInfo };
 
 } // namespace
@@ -481,12 +436,14 @@ void Editor::draw(Canvas& c, const Rect& area) {
         }
         if (easyShifted_) applyEasyControls(effParams_);
     }
+    readModulation();
     c.save();
     c.fillRoundRectGradient({0, 0, static_cast<float>(kEditorWidth), static_cast<float>(kEditorHeight)}, 0.0f, kBgTop, kBgBottom);
     drawHeader(c);
     drawStageStrip(c);
     drawPageBar(c);
     if (page_ == 0) {
+        pads_.clear();
         drawPanels(c);
         for (size_t i = 0; i < knobs_.size(); ++i) {
             if (overlaps(knobs_[i].rect, drawArea_)) drawKnob(c, knobs_[i], draggedKnob_ == static_cast<int>(i));
@@ -495,11 +452,13 @@ void Editor::draw(Canvas& c, const Rect& area) {
         drawPage(c);
     }
     drawPerformance(c);
+    drawTyping(c);
     if (listOpen_) drawList(c);
     if (browserOpen_) drawPresetBrowser(c);
     if (saveOpen_) drawSaveDialog(c);
     if (aboutOpen_) drawAbout(c);
     if (menuOpen_) drawMenu(c);
+    drawTip(c);
     c.restore();
 }
 
@@ -637,6 +596,10 @@ void Editor::drawKnob(Canvas& c, const Knob& k, bool dragged) {
     const bool armed = engine_ && engine_->getLearningParamId() == static_cast<int32_t>(k.paramId);
     const Stages s = stages();
 
+    if (k.paramId < kNumParams && drawArea_.x <= k.rect.x && drawArea_.y <= k.rect.y && drawArea_.maxX() >= k.rect.maxX() && drawArea_.maxY() >= k.rect.maxY())
+        knobDrawn_[k.paramId] = knobLook(k.paramId);
+    const bool over = tip_.param == k.paramId || dragged;
+
     c.save();
     if (knobInactive(k.paramId, s)) c.setAlpha(0.35f);
     else if (effectOff(k.paramId)) c.setAlpha(0.45f);
@@ -674,12 +637,20 @@ void Editor::drawKnob(Canvas& c, const Knob& k, bool dragged) {
         c.fillCircle(cx + std::cos(aEff) * arcR, cy + std::sin(aEff) * arcR, 3.0f, kLearn);
     }
 
+    // Modulation: a thin ring as far as the slots can take the knob, and a dot where it is now
+    if (k.paramId < kNumParams && modOn_[k.paramId]) {
+        const auto angle = [&](float v) { return a0 - std::clamp(v, 0.0f, 1.0f) * (a0 - a1); };
+        c.strokeArc(cx, cy, arcR - 3.4f, angle(eff - modDown_[k.paramId]), angle(eff + modUp_[k.paramId]), kLearn.withAlpha(0.65f), 1.4f);
+        const float at = angle(eff + modDelta_[k.paramId]);
+        c.fillCircle(cx + std::cos(at) * arcR, cy + std::sin(at) * arcR, 2.8f, kLearn);
+    }
+
     // Knob body: soft drop shadow, machined skirt, darker cap
     c.shadowCircle(cx, cy, r, 3.0f, -2.0f, kBlack.withAlpha(0.6f));
     c.fillCircleGradient(cx, cy, r, {0.30f, 0.315f, 0.345f, 1.0f}, {0.13f, 0.14f, 0.16f, 1.0f});
     const float capR = r * 0.80f;
     c.fillCircleGradient(cx, cy, capR, {0.185f, 0.195f, 0.22f, 1.0f}, {0.115f, 0.122f, 0.14f, 1.0f});
-    c.strokeCircle(cx, cy, capR - 0.5f, {1.0f, 1.0f, 1.0f, 0.06f}, 1.0f);
+    c.strokeCircle(cx, cy, capR - 0.5f, {1.0f, 1.0f, 1.0f, over ? 0.22f : 0.06f}, 1.0f);
 
     // Pointer
     const float ca = std::cos(aCur), sa = std::sin(aCur);
@@ -753,16 +724,17 @@ void Editor::drawPerformance(Canvas& c) {
         c.fillRect({w.x + 1.0f, my - 1.0f, w.w - 2.0f, 2.0f}, kTextPrimary.withAlpha(0.85f));
         drawCentered(c, label, {r.x - 6.0f, r.y, r.w + 12.0f, 11.0f}, kWheelLabel, kTextMuted);
     };
-    wheel(pitchWheel_, "PITCH", 0.5f);
-    wheel(modWheel_, "MOD", 0.0f);
+    const ScopeSnapshot* sc = engine_ ? &engine_->getScopeSnapshot() : nullptr;
+    wheel(pitchWheel_, "PITCH", sc ? 0.5f + 0.5f * std::clamp(sc->pitchBend, -1.0f, 1.0f) : 0.5f);
+    wheel(modWheel_, "MOD", sc ? std::clamp(sc->modWheel, 0.0f, 1.0f) : 0.0f);
 
     auto held = [&](int note) { return (engine_ && engine_->isNoteActive(note)) || heldNote_ == note; };
     Rect kr{};
     for (int note = kKbStartNote; note < kKbStartNote + kKbNumKeys; ++note) {
         if (kIsBlackKey[note % 12] || !keyRect(note, kr)) continue;
         const bool h = held(note);
-        c.fillRoundRectGradient(kr.inset(0.5f, 0.0f), 2.5f, h ? Color{0.98f, 0.80f, 0.55f, 1.0f} : Color{0.93f, 0.925f, 0.91f, 1.0f},
-                                h ? Color{0.95f, 0.70f, 0.38f, 1.0f} : Color{0.99f, 0.985f, 0.975f, 1.0f});
+        c.fillRoundRectGradient(kr.inset(0.5f, 0.0f), 2.5f, h ? Color{0.95f, 0.80f, 0.60f, 1.0f} : Color{0.93f, 0.925f, 0.91f, 1.0f},
+                                h ? Color{0.90f, 0.69f, 0.44f, 1.0f} : Color{0.99f, 0.985f, 0.975f, 1.0f});
         c.fillRect({kr.maxX() - 1.0f, kr.y + 1.0f, 1.0f, kr.h - 1.0f}, kBlack.withAlpha(0.35f));
     }
     for (int note = kKbStartNote; note < kKbStartNote + kKbNumKeys; ++note) {
@@ -777,6 +749,7 @@ void Editor::drawPerformance(Canvas& c) {
 
     // Easy controls: each moves every setting behind one idea
     c.fillRect({easyArea_.x - 6.0f, easyArea_.y + 4.0f, 1.0f, easyArea_.h - 8.0f}, kHairline);
+    drawCentered(c, "EASY CONTROLS", {easyArea_.x, easyArea_.maxY() - 16.0f, easyArea_.w, 12.0f}, kSustain, kTextDim);
     for (size_t i = 0; i < easyKnobs_.size(); ++i) drawKnob(c, easyKnobs_[i], draggedEasyKnob_ == static_cast<int>(i));
 }
 
@@ -1004,6 +977,7 @@ void Editor::drawMenu(Canvas& c) {
     c.strokeRoundRect(menuRect_, 6.0f, kPanelBorder, 1.0f);
     float y = menuRect_.maxY() - 6.0f - 24.0f;
     for (const auto& item : menuItems_) {
+        if (Rect{menuRect_.x, y, menuRect_.w, 24.0f}.contains(mouseX_, mouseY_)) c.fillRoundRect({menuRect_.x + 4.0f, y + 1.0f, menuRect_.w - 8.0f, 22.0f}, 4.0f, kAccent.withAlpha(0.18f));
         c.drawText(item.label, menuRect_.x + 12.0f, y + 5.0f, kModalButton, kTextPrimary);
         y -= 24.0f;
     }
@@ -1014,6 +988,16 @@ void Editor::drawMenu(Canvas& c) {
 // =============================================================================
 void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
     forceRedraw_ = true;
+    hideTip();
+    typeCandidate_ = kNumParams;
+    pressMoved_ = false;
+    pressX_ = x;
+    pressY_ = y;
+    if (typingParam_ < kNumParams) {
+        const bool inside = typingRect_.contains(x, y);
+        if (inside) { typingFresh_ = false; return; }
+        finishTyping(true);
+    }
 
     if (listOpen_) { mouseDownList(x, y); return; }
 
@@ -1142,6 +1126,7 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
         lastClickTime_ = timeSec;
         lastClickedKnob_ = key;
         draggedEasyKnob_ = static_cast<int>(i);
+        if (y < easyKnobs_[i].rect.y + 15.0f) typeCandidate_ = pid;
         beginKnobDrag(pid, y, fine);
         return;
     }
@@ -1151,6 +1136,13 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
 
     if (pedal_.contains(x, y)) {
         sendMidi(0xB0, 64, (engine_ && engine_->isSustainActive()) ? 0 : 127);
+        return;
+    }
+
+    for (int w = 0; w < 2; ++w) {
+        if (!(w == 0 ? pitchWheel_ : modWheel_).inset(-3.0f, 0.0f).contains(x, y)) continue;
+        draggedWheel_ = w;
+        setWheel(w, y);
         return;
     }
 
@@ -1168,6 +1160,7 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
         lastClickTime_ = timeSec;
         lastClickedKnob_ = static_cast<int>(i);
         draggedKnob_ = static_cast<int>(i);
+        if (y < knobs_[i].rect.y + 15.0f) typeCandidate_ = pid;
         beginKnobDrag(pid, y, fine);
         return;
     }
@@ -1187,6 +1180,16 @@ void Editor::beginKnobDrag(uint32_t pid, float y, bool fine) {
 }
 
 void Editor::mouseDrag(float x, float y) {
+    if (std::fabs(x - pressX_) + std::fabs(y - pressY_) > 2.0f) pressMoved_ = true;
+    if (typeCandidate_ < kNumParams && !pressMoved_) return;
+    if (draggedWheel_ >= 0) {
+        setWheel(draggedWheel_, y);
+        return;
+    }
+    if (draggedPad_ >= 0) {
+        dragPad(x, y);
+        return;
+    }
     if (painting_) {
         paintKeys(x, y);
         return;
@@ -1218,6 +1221,11 @@ void Editor::mouseDrag(float x, float y) {
 }
 
 void Editor::mouseUp(float, float) {
+    if (typeCandidate_ < kNumParams && !pressMoved_) startTyping(typeCandidate_, valueRect(typeCandidate_));
+    typeCandidate_ = kNumParams;
+    if (draggedWheel_ == 0) sendMidi(0xE0, 0, 64); // the pitch wheel springs back
+    draggedWheel_ = -1;
+    draggedPad_ = -1;
     draggedKnob_ = -1;
     draggedModKnob_ = -1;
     draggedEasyKnob_ = -1;
@@ -1235,22 +1243,34 @@ void Editor::mouseUp(float, float) {
 void Editor::rightMouseDown(float x, float y) {
     forceRedraw_ = true;
     menuOpen_ = false;
+    hideTip();
+    if (typingParam_ < kNumParams) finishTyping(true);
     if (browserOpen_ || aboutOpen_ || saveOpen_) return;
     std::vector<Knob> candidates = page_ == kPageSound ? knobs_ : modKnobs_;
     candidates.insert(candidates.end(), easyKnobs_.begin(), easyKnobs_.end());
     for (const auto& k : candidates) {
         if (!k.rect.contains(x, y)) continue;
         menuParam_ = k.paramId;
-        menuItems_ = {{"MIDI Learn", kMenuLearn}};
+        menuItems_ = {{"Type a Value...", kMenuType}, {"Reset to Default", kMenuReset}, {"MIDI Learn", kMenuLearn}};
         const int8_t cc = engine_ ? engine_->getParamCc(k.paramId) : -1;
         if (cc >= 0) {
             char buf[48];
             std::snprintf(buf, sizeof(buf), "Forget MIDI CC %d", cc);
             menuItems_.push_back({buf, kMenuForget});
         }
-        menuItems_.push_back({"Reset to Default", kMenuReset});
+        // Modulation from here: one click puts the first free slot of the matrix on this knob
+        bool target = false, freeSlot = false;
+        for (int i = 1; i < kNumModDests; ++i) target = target || kModDestParam[i] == k.paramId;
+        for (int i = 0; i < kNumModSlots; ++i) freeSlot = freeSlot || stepIndex(norm(kFirstModSlotParam + static_cast<uint32_t>(i) * 3), kNumModSources - 1) == kSrcNone;
+        if (target && freeSlot)
+            for (int source : {kSrcLfo1, kSrcLfo2, kSrcModWheel, kSrcVelocity, kSrcEnvelope})
+                menuItems_.push_back({std::string("Move with ") + kModSourceNames[source], kMenuModulate + source});
+        if (!modulationText(k.paramId).empty()) {
+            menuItems_.push_back({"Show in the Matrix", kMenuShowMatrix});
+            menuItems_.push_back({"Remove Modulation", kMenuUnmodulate});
+        }
         const float h = 12.0f + 24.0f * menuItems_.size();
-        menuRect_ = {std::min(x, kEditorWidth - 170.0f), std::max(y - h, 4.0f), 160.0f, h};
+        menuRect_ = {std::min(x, kEditorWidth - 182.0f), std::max(y - h, 4.0f), 172.0f, h};
         menuOpen_ = true;
         return;
     }
@@ -1265,11 +1285,16 @@ void Editor::runMenuAction(int action) {
             engine_->pushUndoState("Reset");
             setParam(menuParam_, kParamMetadata[menuParam_].defaultValue);
             break;
-        default: break;
+        case kMenuType: startTyping(menuParam_, valueRect(menuParam_)); break;
+        case kMenuShowMatrix: page_ = kPageMod; break;
+        case kMenuUnmodulate: removeModulation(menuParam_); break;
+        default: if (action >= kMenuModulate) assignModulation(menuParam_, action - kMenuModulate); break;
     }
 }
 
 void Editor::scroll(float x, float y, float deltaLines) {
+    hideTip();
+    if (typingParam_ < kNumParams) finishTyping(true);
     if (browserOpen_ && presetListRect().contains(x, y)) {
         listScroll_ -= static_cast<int>(std::round(deltaLines));
         forceRedraw_ = true;
@@ -1279,6 +1304,7 @@ void Editor::scroll(float x, float y, float deltaLines) {
         for (const auto& k : easyKnobs_) {
             if (!k.rect.contains(x, y)) continue;
             const float v = engine_ ? engine_->getParamNormalized(k.paramId) : 0.5f;
+            noteScroll(k.paramId);
             setParam(k.paramId, std::clamp(v + deltaLines * 0.01f, 0.0f, 1.0f));
             forceRedraw_ = true;
             return;
@@ -1292,6 +1318,7 @@ void Editor::scroll(float x, float y, float deltaLines) {
             if (band < 0 && eqPlot_.contains(x, y)) band = eqSel_;
             if (band >= 0) {
                 eqSel_ = band;
+                noteScroll(kEqQId[band]);
                 setParam(kEqQId[band], std::clamp(engine_->getParamNormalized(kEqQId[band]) + deltaLines * 0.02f, 0.0f, 1.0f));
                 return;
             }
@@ -1302,12 +1329,14 @@ void Editor::scroll(float x, float y, float deltaLines) {
         for (const auto& sl : modSliders_) {
             if (!sl.rect.contains(x, y)) continue;
             const float v = engine_ ? engine_->getParamNormalized(sl.paramId) : 0.5f;
+            noteScroll(sl.paramId);
             setParam(sl.paramId, std::clamp(v + deltaLines * 0.02f, 0.0f, 1.0f));
             return;
         }
         for (const auto& k : modKnobs_) {
             if (!k.rect.contains(x, y)) continue;
             const float v = engine_ ? engine_->getParamNormalized(k.paramId) : 0.5f;
+            noteScroll(k.paramId);
             setParam(k.paramId, std::clamp(v + deltaLines * 0.01f, 0.0f, 1.0f));
             return;
         }
@@ -1318,12 +1347,21 @@ void Editor::scroll(float x, float y, float deltaLines) {
     for (const auto& k : knobs_) {
         if (!k.rect.contains(x, y)) continue;
         const float v = engine_ ? engine_->getParamNormalized(k.paramId) : 0.5f;
+        noteScroll(k.paramId);
         setParam(k.paramId, std::clamp(v + deltaLines * 0.01f, 0.0f, 1.0f));
         return;
     }
 }
 
 bool Editor::keyChar(uint32_t cp) {
+    if (typingParam_ < kNumParams) {
+        if (cp < 32 || cp > 126) return true;
+        if (typingFresh_) typingText_.clear();
+        typingFresh_ = false;
+        if (typingText_.size() < 14) typingText_ += static_cast<char>(cp);
+        forceRedraw_ = true;
+        return true;
+    }
     // Typing goes to the save dialog's name, or to the preset browser's search
     std::string* target = saveOpen_ ? &saveName_ : (browserOpen_ ? &search_ : nullptr);
     if (!target || cp < 32 || cp == 127) return false;
@@ -1345,6 +1383,16 @@ bool Editor::keyChar(uint32_t cp) {
 
 bool Editor::keyAction(Key k) {
     forceRedraw_ = true;
+    if (typingParam_ < kNumParams) {
+        if (k == Key::Backspace) {
+            if (typingFresh_) typingText_.clear();
+            else if (!typingText_.empty()) typingText_.pop_back();
+            typingFresh_ = false;
+        } else {
+            finishTyping(k == Key::Enter);
+        }
+        return true;
+    }
     if (saveOpen_) {
         if (k == Key::Escape) { saveOpen_ = false; return true; }
         if (k == Key::Backspace) {
@@ -1447,6 +1495,7 @@ void Editor::liveRegions(Rect rects[kNumLiveRegions], uint64_t hashes[kNumLiveRe
         auto mixIn = mixer(h);
         for (int n = kKbStartNote; n < kKbStartNote + kKbNumKeys; ++n) mixIn(engine_->isNoteActive(n) ? n : 0);
         mixIn(engine_->isSustainActive());
+        mixIn(static_cast<uint64_t>((sc.pitchBend + 1.0f) * 100.0f) * 1000 + static_cast<uint64_t>(sc.modWheel * 127.0f));
     }
     {
         uint64_t& h = hashes[2] = 1469598103934665603ull;
@@ -1459,6 +1508,11 @@ void Editor::liveRegions(Rect rects[kNumLiveRegions], uint64_t hashes[kNumLiveRe
             for (int i = 0; i < 2; ++i) mixIn(static_cast<uint64_t>(sc.lfoPhase[i] * 120.0f));
             for (float v : sc.slotMod) mixIn(static_cast<uint64_t>(static_cast<int64_t>(v * 200.0f) + 1000));
         }
+        if (page_ == kPageFx) {
+            if (norm(kParamWahAmount) > 0.001f && !effectOff(kParamWahAmount)) mixIn(static_cast<uint64_t>(std::log2(std::max(1.0f, sc.filterHz)) * 24.0f));
+            if (norm(kParamPhaserMix) > 0.001f && !effectOff(kParamPhaserMix)) mixIn(static_cast<uint64_t>(std::log2(std::max(1.0f, sc.phaserHz[0])) * 24.0f));
+            if (norm(kParamChorusMix) > 0.001f && !effectOff(kParamChorusMix)) mixIn(static_cast<uint64_t>(sc.chorusPhase * 160.0f));
+        }
         if (page_ == kPagePlay) mixIn(static_cast<uint64_t>(sc.cpuLoad * 1000.0f) * 1000 + static_cast<uint64_t>(sc.activeVoices));
     }
 }
@@ -1466,12 +1520,17 @@ void Editor::liveRegions(Rect rects[kNumLiveRegions], uint64_t hashes[kNumLiveRe
 bool Editor::wantsRedraw() { return !dirtyRects().empty(); }
 
 std::vector<Rect> Editor::dirtyRects() {
+    if (tipReady_ && !tipShown_ && nowSeconds() - tipSince_ > kTipDelay) tipShown_ = forceRedraw_ = true;
     if (forceRedraw_ || stateHash() != lastHash_) return {{0, 0, static_cast<float>(kEditorWidth), static_cast<float>(kEditorHeight)}};
     Rect live[kNumLiveRegions];
     uint64_t liveHash[kNumLiveRegions];
     liveRegions(live, liveHash);
     std::vector<Rect> out;
     for (int i = 0; i < kNumLiveRegions; ++i) if (liveHash[i] != lastLive_[i]) out.push_back(live[i]);
+    // Knobs that modulation is moving, one by one
+    readModulation();
+    for (const auto* list : {page_ == kPageSound ? &knobs_ : &modKnobs_, &easyKnobs_})
+        for (const auto& k : *list) if (knobLook(k.paramId) != knobDrawn_[k.paramId]) out.push_back(k.rect.inset(-3.0f, -3.0f));
     return out;
 }
 
@@ -1495,6 +1554,7 @@ void Editor::setSliderFromX(int index, float x) {
 
 bool Editor::mouseDownModPanel(float x, float y, bool fine, double timeSec) {
     const bool learning = engine_ && engine_->getLearningParamId() >= 0;
+    if (!learning && mouseDownPads(x, y, fine, timeSec)) return true;
 
     if (page_ == kPageEq) {
         for (int b = 0; b < 4; ++b) {
@@ -1537,6 +1597,7 @@ bool Editor::mouseDownModPanel(float x, float y, bool fine, double timeSec) {
         lastClickTime_ = timeSec;
         lastClickedKnob_ = key;
         if (engine_) engine_->pushUndoState(kParamMetadata[pid].name);
+        if (x > modSliders_[i].rect.maxX() - 52.0f) { typeCandidate_ = pid; return true; } // on its value
         draggedSlider_ = static_cast<int>(i);
         setSliderFromX(draggedSlider_, x);
         return true;
@@ -1554,6 +1615,7 @@ bool Editor::mouseDownModPanel(float x, float y, bool fine, double timeSec) {
         lastClickTime_ = timeSec;
         lastClickedKnob_ = key;
         draggedModKnob_ = static_cast<int>(i);
+        if (y < modKnobs_[i].rect.y + 15.0f) typeCandidate_ = pid;
         beginKnobDrag(pid, y, fine);
         return true;
     }
@@ -1675,8 +1737,7 @@ void Editor::drawLabFx(Canvas& c, const Rect& area) {
         const bool hasSwitch = mod.onId < kNumParams; // the pedal's own list has Off
         if (hasSwitch) addToggle(c, {card.maxX() - 12.0f - 44.0f, card.maxY() - 25.0f, 44.0f, 18.0f}, mod.onId);
         const bool on = !hasSwitch || !engine_ || switchOn(engine_->getParamNormalized(mod.onId));
-        const float side = 250.0f, kw = card.w - side - 16.0f;
-        const float cw = std::min(108.0f, kw / static_cast<float>(mod.knobs.size()));
+        const float side = 232.0f, kw = 456.0f, cw = kw / static_cast<float>(mod.knobs.size());
         for (size_t i = 0; i < mod.knobs.size(); ++i) {
             modKnobs_.push_back({mod.knobs[i], {card.x + 12.0f + cw * i, card.y + 7.0f, cw, cellH}, r, mod.knobs[i] == kParamPhaserFeedback || mod.knobs[i] == kParamPedalLevel});
         }
@@ -1684,8 +1745,18 @@ void Editor::drawLabFx(Canvas& c, const Rect& area) {
         for (size_t k = 0; k < mod.steppers.size(); ++k) {
             const float cy = card.maxY() - 60.0f - 34.0f * k;
             c.drawText(mod.steppers[k].first, sx, cy + 8.0f, kPanelTitle, kTextDim);
-            addStepper(c, {sx + 88.0f, cy, side - 104.0f, 26.0f}, mod.steppers[k].second, on);
+            addStepper(c, {sx + 84.0f, cy, side - 96.0f, 26.0f}, mod.steppers[k].second, on);
         }
+        const Rect view{card.x + 12.0f + kw + 6.0f, card.y + 10.0f, sx - 14.0f - (card.x + 18.0f + kw), ch - 42.0f};
+        c.save();
+        if (!on) c.setAlpha(0.5f);
+        switch (m) {
+            case 0: drawPedalView(c, view); break;
+            case 1: drawFilterView(c, view); break;
+            case 2: drawPhaserView(c, view); break;
+            default: drawChorusView(c, view); break;
+        }
+        c.restore();
         const float hx = card.x + 34.0f + c.textWidth(mod.title, kPanelTitle);
         c.drawText(ellipsize(c, mod.help, card.maxX() - 70.0f - hx, kLinkSub), hx, card.maxY() - 21.5f, kLinkSub, kTextDim);
     }
@@ -1784,8 +1855,8 @@ void Editor::drawMeter(Canvas& c, const Rect& r, float level, bool reverse) {
     for (int i = 0; i < kCells; ++i) {
         const float pos = static_cast<float>(i) / kCells;
         const bool lit = reverse ? pos < level : pos < level;
-        Color col = pos < 0.72f ? Color{0.30f, 0.80f, 0.45f, 1.0f} : pos < 0.9f ? kAccent : Color{0.95f, 0.30f, 0.25f, 1.0f};
-        if (reverse) col = Color{0.55f, 0.75f, 1.0f, 1.0f};
+        Color col = pos < 0.72f ? Color{0.46f, 0.70f, 0.53f, 1.0f} : pos < 0.9f ? kAccent : Color{0.83f, 0.38f, 0.32f, 1.0f};
+        if (reverse) col = kLearn;
         c.fillRect({r.x + 2.0f + i * cw, r.y + 2.0f, cw - 1.0f, r.h - 4.0f}, lit ? col : col.withAlpha(0.14f));
     }
 }
@@ -1834,6 +1905,7 @@ void Editor::drawPageBar(Canvas& c) {
 }
 
 void Editor::drawPage(Canvas& c) {
+    pads_.clear();
     toggles_.clear();
     modSteppers_.clear();
     modSliders_.clear();
@@ -1850,7 +1922,7 @@ void Editor::drawPage(Canvas& c) {
         case kPagePlay: drawLabPlay(c, area); break;
         default: break;
     }
-    for (size_t i = 0; i < modKnobs_.size(); ++i) drawKnob(c, modKnobs_[i], draggedModKnob_ == static_cast<int>(i));
+    for (size_t i = 0; i < modKnobs_.size(); ++i) if (overlaps(modKnobs_[i].rect, drawArea_)) drawKnob(c, modKnobs_[i], draggedModKnob_ == static_cast<int>(i));
 }
 
 void Editor::drawLabMod(Canvas& c, const Rect& area) {
@@ -1971,6 +2043,10 @@ void Editor::drawLfoView(Canvas& c, const Rect& r, int lfo) {
         drawCentered(c, "audio rate", {r.x, r.maxY() - 16.0f, r.w, 12.0f}, kLinkSub, kTextMuted);
         return;
     }
+    if (stepIndex(engine_->getParamNormalized(syncId), 7) == 0) {
+        pads_.push_back({r, r.x + engine_->getParamNormalized(rateId) * r.w * 2.0f, r.midY(), rateId, kNumParams,
+                         [r](float x) { return (x - r.x) / (r.w * 2.0f); }, {}, "Drag sideways for the Rate."});
+    }
     const float ph = sc.lfoPhase[lfo];
     const float x = px(ph), y = py(shape == 4 ? sc.lfoValue[lfo] : valueAt(ph));
     c.fillRect({x - 0.5f, plot.y, 1.0f, plot.h}, kLearn.withAlpha(0.35f));
@@ -2051,7 +2127,16 @@ void Editor::drawLabSpace(Canvas& c, const Rect& area) {
     modalButton(c, irLoad_, "Load your own...", false, static_cast<bool>(host_.chooseImpulseFile));
     modalButton(c, irRemove_, "Remove", false, ir != nullptr);
     if (ir) addToggle(c, {cab.maxX() - 12.0f - 86.0f, cab.maxY() - 25.0f, 86.0f, 18.0f}, kParamCabIrOn, "OWN CABINET");
-    const Rect plot{cab.x + 14.0f, cab.y + 118.0f, cab.w - 28.0f, cab.h - 62.0f - 118.0f - 16.0f};
+    const Rect plot{cab.x + 14.0f, cab.y + 102.0f, cab.w - 28.0f - 178.0f, cab.h - 62.0f - 102.0f - 14.0f};
+    const Rect room{plot.maxX() + 8.0f, plot.y, 170.0f, plot.h};
+    drawMicView(c, room, type != 0 && !own);
+    if (type == 0 || own) {
+        float ly = room.maxY() - 18.0f;
+        for (const auto& line : wrap(c, own ? "Your own cabinet has its microphone built in." : "Choose a miked cabinet to place the microphone.", room.w - 24.0f, kLinkSub)) {
+            c.drawText(line, room.x + 12.0f, ly, kLinkSub, kTextMuted);
+            ly -= c.lineHeight(kLinkSub) + 1.0f;
+        }
+    }
     drawCurveGrid(c, plot, -24.0f, 18.0f, 6.0f);
     if (!irError_.empty()) c.drawText(ellipsize(c, irError_, plot.w - 20.0f, kLinkSub), plot.x + 10.0f, plot.maxY() - 16.0f, kLinkSub, kAccent);
     if (own) {
@@ -2076,7 +2161,8 @@ void Editor::drawLabSpace(Canvas& c, const Rect& area) {
         std::snprintf(length, sizeof(length), "   %.0f ms", 1000.0 * static_cast<double>(ir->samples.size()) / ir->sampleRate);
         c.drawText(ellipsize(c, ir->name, 300.0f, kKnobLabel) + length, plot.x + 34.0f, plot.y + 18.0f, kKnobLabel, kTextPrimary);
     } else if (type == 0) {
-        drawCentered(c, "Speaker (200A): OpenWurli's speaker model. The Cabinet knob sets its character.", plot, kAboutBody, kTextDim);
+        drawCentered(c, "The speaker built into the 200A.", plot.offset(0.0f, 8.0f), kAboutBody, kTextMuted);
+        drawCentered(c, "Turn up Cabinet to hear more of it; at 0% the sound is direct.", plot.offset(0.0f, -10.0f), kAboutBody, kTextMuted);
     } else {
         const float mic = engine_->getParamNormalized(kParamCabMic), dist = engine_->getParamNormalized(kParamCabDistance);
         float px = 0, py = 0;
@@ -2095,22 +2181,24 @@ void Editor::drawLabSpace(Canvas& c, const Rect& area) {
     for (int i = 0; i < 4; ++i) modKnobs_.push_back({ids[i], {cab.x + cw * i + 12.0f, cab.y + 10.0f, cw - 24.0f, 77.0f}, 17.0f, false});
 
     const float colX = area.x + 568.0f, colW = area.w - 568.0f;
-    const Rect rev{colX, area.maxY() - 210.0f, colW, 210.0f};
+    const Rect rev{colX, area.maxY() - 247.0f, colW, 247.0f};
     drawCard(c, rev, "REVERB");
     c.drawText("Type", rev.x + 16.0f, rev.maxY() - 56.0f, kKnobLabel, kTextMuted);
     addStepper(c, {rev.x + 70.0f, rev.maxY() - 62.0f, colW - 86.0f, 26.0f}, kParamReverbType);
     const float rw = colW / 3.0f;
     const uint32_t rids[3] = {kParamReverbMix, kParamReverbDecay, kParamReverbPreDelay};
-    for (int i = 0; i < 3; ++i) modKnobs_.push_back({rids[i], {rev.x + rw * i + 6.0f, rev.y + 12.0f, rw - 12.0f, 89.0f}, 20.0f, false});
-    const Rect echo{colX, area.y, colW, area.h - 210.0f - 8.0f};
-    drawCard(c, echo, "TAPE ECHO & CHORUS");
+    for (int i = 0; i < 3; ++i) modKnobs_.push_back({rids[i], {rev.x + rw * i + 6.0f, rev.y + 10.0f, rw - 12.0f, 83.0f}, 20.0f, false});
+    drawReverbView(c, {rev.x + 14.0f, rev.y + 100.0f, rev.w - 28.0f, rev.h - 100.0f - 70.0f});
+    const Rect echo{colX, area.y, colW, area.h - 247.0f - 8.0f};
+    drawCard(c, echo, "TAPE ECHO");
     c.drawText("Sync", echo.x + 16.0f, echo.maxY() - 56.0f, kKnobLabel, kTextMuted);
     addStepper(c, {echo.x + 70.0f, echo.maxY() - 62.0f, colW - 86.0f, 26.0f}, kParamEchoSync);
-    c.drawText("Chorus", echo.x + 16.0f, echo.maxY() - 92.0f, kKnobLabel, kTextMuted);
-    addStepper(c, {echo.x + 70.0f, echo.maxY() - 98.0f, colW - 86.0f, 26.0f}, kParamChorusMode);
+    addToggle(c, {rev.maxX() - 56.0f, rev.maxY() - 25.0f, 44.0f, 18.0f}, kParamReverbOn);
+    addToggle(c, {echo.maxX() - 56.0f, echo.maxY() - 25.0f, 44.0f, 18.0f}, kParamEchoOn);
+    drawEchoView(c, {echo.x + 14.0f, echo.y + 100.0f, echo.w - 28.0f, echo.h - 100.0f - 70.0f});
     const float ew = colW / 3.0f;
     const uint32_t eids[3] = {kParamDelayMix, kParamDelayTime, kParamDelayFeedback};
-    for (int i = 0; i < 3; ++i) modKnobs_.push_back({eids[i], {echo.x + ew * i + 6.0f, echo.y + 12.0f, ew - 12.0f, 77.0f}, 17.0f, false});
+    for (int i = 0; i < 3; ++i) modKnobs_.push_back({eids[i], {echo.x + ew * i + 6.0f, echo.y + 10.0f, ew - 12.0f, 83.0f}, 20.0f, false});
 }
 
 // ---- EQ: four-band parametric mastering equaliser with live spectrum -------------------------
@@ -2123,7 +2211,7 @@ void Editor::setEqNode(int band, float x, float y) {
 }
 
 void Editor::drawLabEq(Canvas& c, const Rect& area) {
-    const Rect card{area.x, area.maxY() - 304.0f, area.w, 304.0f};
+    const Rect card{area.x, area.maxY() - 338.0f, area.w, 338.0f};
     drawCard(c, card, "MASTERING EQ");
     addToggle(c, {card.maxX() - 12.0f - 44.0f, card.maxY() - 25.0f, 44.0f, 18.0f}, kParamEqOn);
     eqPlot_ = {card.x + 12.0f, card.y + 12.0f, card.w - 24.0f, card.h - 42.0f};
@@ -2142,7 +2230,7 @@ void Editor::drawLabEq(Canvas& c, const Rect& area) {
             eqSpec_[j] = std::max(db[j], eqSpec_[j] - 1.8f);
             const float x0 = eqPlot_.x + eqPlot_.w * j / kSpecPts, x1 = eqPlot_.x + eqPlot_.w * (j + 1) / kSpecPts;
             const float h = std::clamp((eqSpec_[j] + 90.0f) / 84.0f, 0.0f, 1.0f) * (eqPlot_.h - 4.0f);
-            c.fillRect({x0, eqPlot_.y + 2.0f, x1 - x0 + 0.5f, h}, {0.55f, 0.65f, 0.85f, 0.22f});
+            c.fillRect({x0, eqPlot_.y + 2.0f, x1 - x0 + 0.5f, h}, kLearn.withAlpha(0.17f));
         }
     }
 
@@ -2191,7 +2279,7 @@ void Editor::drawLabEq(Canvas& c, const Rect& area) {
         const char* nm[4] = {"LOW", "LOW MID", "HIGH MID", "HIGH"};
         std::snprintf(buf, sizeof(buf), "%s %s   %s   %+.1f dB   Q %.2f", nm[b], shelf ? "SHELF" : "BELL", fb, eqGainDb(pv[kEqGainId[b]]), eqQ(pv[kEqQId[b]]));
         const float tw = c.textWidth(buf, kKnobValue);
-        c.drawText(buf, card.maxX() - 20.0f - tw, card.maxY() - 22.0f, kKnobValue, kBandColor[b]);
+        c.drawText(buf, card.maxX() - 70.0f - tw, card.maxY() - 22.0f, kKnobValue, kBandColor[b]);
         c.drawText("Drag the points. Scroll over one for Q. Double-click to reset a band.", card.x + 150.0f, card.maxY() - 22.0f, kLinkSub, kTextDim);
     }
 
@@ -2199,7 +2287,7 @@ void Editor::drawLabEq(Canvas& c, const Rect& area) {
     const float gap = 12.0f, w = (area.w - 3.0f * gap) / 4.0f;
     const char* titles[4] = {"BAND 1  LOW", "BAND 2  LOW MID", "BAND 3  HIGH MID", "BAND 4  HIGH"};
     for (int b = 0; b < 4; ++b) {
-        const Rect bc{area.x + b * (w + gap), area.y, w, area.h - 304.0f - 8.0f};
+        const Rect bc{area.x + b * (w + gap), area.y, w, area.h - 338.0f - 8.0f};
         drawCard(c, bc, titles[b]);
         c.fillRect({bc.x + 12.0f, bc.maxY() - 19.0f, 2.0f, 9.0f}, kBandColor[b]);
         if (kEqShelfId[b] < kNumParams) addStepper(c, {bc.x + 12.0f, bc.maxY() - 56.0f, w - 24.0f, 24.0f}, kEqShelfId[b]);
@@ -2247,15 +2335,38 @@ void Editor::drawLabDynamics(Canvas& c, const Rect& area) {
         c.glowCircle(X(in), Y(out), 4.0f, 6.0f, kLearn.withAlpha(0.8f));
         c.fillCircle(X(in), Y(out), 4.0f, kLearn);
     }
-    c.drawText("input dB", plot.x + 4.0f, plot.y - 11.0f, kLinkSub, kTextDim);
-    c.drawText("output", plot.x + 4.0f, plot.maxY() + 2.0f, kLinkSub, kTextDim);
+    c.drawText("out", plot.x + 5.0f, plot.maxY() - 15.0f, kLinkSub, kTextDim);
+    c.drawText("in", plot.maxX() - 14.0f, plot.y + 3.0f, kLinkSub, kTextDim);
+    // The threshold, and the ratio at the top end, can be dragged. The curve they shape is drawn
+    // faintly while the mix keeps it from being heard in full
+    if (mix < 0.999f) {
+        for (int i = 1; i <= 90; ++i) {
+            const auto at = [&](int k) { const float in = -60.0f + 60.0f * static_cast<float>(k) / 90.0f; return in + compStaticGrDb(in - thr, ratio, knee); };
+            c.strokeLine(X(-60.0f + 60.0f * static_cast<float>(i - 1) / 90.0f), Y(at(i - 1)), X(-60.0f + 60.0f * static_cast<float>(i) / 90.0f), Y(at(i)), kAccent.withAlpha(0.35f), 1.2f);
+        }
+    }
+    const float perDb = plot.w / 60.0f;
+    addPad(c, plot, X(thr), Y(thr), kParamCompThresh, [plot, perDb](float x) { return ((x - plot.x) / perDb - 20.0f) / 40.0f; }, kNumParams, {}, "Drag sideways for the Threshold.");
+    addPad(c, plot, plot.maxX(), Y(thr - thr / ratio), kNumParams, {}, kParamCompRatio, [plot, perDb, thr](float y) {
+        const float out = (y - plot.y) / perDb - 60.0f, rise = std::max(out - thr, -thr / 20.0f);
+        return thr > -0.5f ? 0.0f : std::log(std::max(1.0f, -thr / std::max(rise, 0.01f))) / std::log(20.0f);
+    }, "Drag up or down for the Ratio.");
     char buf[48];
-    std::snprintf(buf, sizeof(buf), "%.1f dB", sc ? sc->gainReductionDb : 0.0f);
+    std::snprintf(buf, sizeof(buf), "%.1f dB", sc ? std::min(sc->gainReductionDb, 0.0f) + 0.0f : 0.0f);
+    if (std::strcmp(buf, "-0.0 dB") == 0) std::snprintf(buf, sizeof(buf), "0.0 dB");
     c.drawText("GAIN REDUCTION", plot.maxX() + 18.0f, plot.maxY() - 18.0f, kPanelTitle, kTextDim);
     c.drawText(buf, plot.maxX() + 18.0f, plot.maxY() - 38.0f, kModalTitle, kAccent);
     std::snprintf(buf, sizeof(buf), "%.1f dB", sc ? sc->limiterReductionDb : 0.0f);
+    if (std::strcmp(buf, "-0.0 dB") == 0) std::snprintf(buf, sizeof(buf), "0.0 dB");
     c.drawText("LIMITER", plot.maxX() + 18.0f, plot.maxY() - 68.0f, kPanelTitle, kTextDim);
     c.drawText(buf, plot.maxX() + 18.0f, plot.maxY() - 86.0f, kKnobValue, kTextMuted);
+    if (mix <= 0.001f || effectOff(kParamCompAmount)) {
+        float ny = plot.y + 48.0f;
+        for (const auto& line : wrap(c, effectOff(kParamCompAmount) ? "The compressor is switched off." : "Turn up Mix to hear the compressor.", curve.maxX() - plot.maxX() - 32.0f, kLinkSub)) {
+            c.drawText(line, plot.maxX() + 18.0f, ny, kLinkSub, kTextMuted);
+            ny -= c.lineHeight(kLinkSub) + 1.0f;
+        }
+    }
 
     // Gain-reduction history
     const Rect hist{curve.maxX() + 12.0f, curve.y, area.w - curve.w - 12.0f, topH};
@@ -2267,7 +2378,7 @@ void Editor::drawLabDynamics(Canvas& c, const Rect& area) {
         const float y = hp.maxY() - hp.h * g / 24.0f;
         c.fillRect({hp.x + 1.0f, y - 0.5f, hp.w - 2.0f, 1.0f}, kHairline.withAlpha(0.7f));
         char b[8];
-        std::snprintf(b, sizeof(b), "-%d", g);
+        std::snprintf(b, sizeof(b), g == 0 ? "0" : "-%d", g);
         c.drawText(b, hp.x + 4.0f, y - 11.0f, kLinkSub, kTextDim);
     }
     if (sc) {
@@ -2326,7 +2437,7 @@ void Editor::drawPartialMap(Canvas& c, const Rect& card) {
     float topLevel = 1e-4f;
     for (const auto& pt : parts) topLevel = std::max(topLevel, pt[1]);
     for (int i = 0; i < 5; ++i) {
-        const float x = plot.x + plot.w * (0.04f + 0.92f * std::log10(parts[i][0] * 1.0f) / 1.3f);
+        const float x = plot.x + plot.w * (0.07f + 0.86f * std::log10(parts[i][0] * 1.0f) / 1.3f);
         const float db = 20.0f * std::log10((parts[i][1] + 1e-4f) / topLevel);
         const float h = std::clamp((db + 36.0f) / 36.0f, 0.02f, 1.0f) * (plot.h - 22.0f);
         const float ring = std::clamp(std::log10(parts[i][2] * 20.0f + 1.0f) / 2.2f, 0.12f, 1.0f); // brighter = rings longer
@@ -2373,7 +2484,7 @@ void Editor::drawList(Canvas& c) {
         const int col = i / listRows_, row = i % listRows_;
         const Rect r{listRect_.x + 4.0f + col * colW, listRect_.maxY() - 4.0f - (row + 1) * itemH, colW, itemH};
         const bool on = i == curIdx;
-        if (on) c.fillRoundRect(r.inset(2.0f, 1.0f), 4.0f, kAccent.withAlpha(0.20f));
+        if (on || r.contains(mouseX_, mouseY_)) c.fillRoundRect(r.inset(2.0f, 1.0f), 4.0f, kAccent.withAlpha(on ? 0.20f : 0.12f));
         c.drawText(items[i], r.x + 14.0f, r.y + 6.0f, on ? kListItemOn : kListItem, on ? kAccent : kTextPrimary);
         if (col > 0 && row == 0) c.fillRect({r.x - 1.0f, listRect_.y + 6.0f, 1.0f, listRect_.h - 12.0f}, kHairline);
     }

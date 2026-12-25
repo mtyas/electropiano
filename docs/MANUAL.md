@@ -1,6 +1,6 @@
 # electropiano — User Manual
 
-**Version 0.84** · by Matthew Tyas (mtyas) · GPL-3.0
+**Version 0.85** · by Matthew Tyas (mtyas) · GPL-3.0
 
 ![electropiano with a Rhodes Mk I preset and a chord held](images/editor_sound.png)
 
@@ -126,11 +126,22 @@ of the polyphony, the **output meters** (peak L / R) and the compressor's gain r
 - **Drag** up and down to turn a knob. Hold **Shift** for fine control.
 - **Double-click** a knob to return it to its default.
 - **Scroll** over a knob to nudge it.
-- **Right-click** a knob for *MIDI Learn*, *Forget MIDI CC* and *Reset to Default*.
+- **Click the number** under a knob, or beside a slider, to type a value (`6`, `0.4 s`, `1.2 kHz`). Enter keeps it, Escape doesn't.
+- **Right-click** a knob to type a value, reset it, learn a MIDI controller, or have it moved: *Move with LFO 1*,
+  *LFO 2*, *Mod Wheel*, *Velocity* or *Output Env* puts the first free slot of the modulation matrix on that knob.
+- **Rest the mouse** on any control to read what it does.
+- A **blue ring** inside the arc shows how far modulation can take a knob, and the blue dot where it is right now.
 - The orange arc shows the value; Bass and Treble arcs grow from the centre (cut ↔ boost).
 - A small blue tag such as `CC74` means the knob is mapped to a MIDI controller.
 - Larger knobs have a scale around them; the ticks the value has passed light up.
 - A knob whose effect is switched off is dimmed; it keeps its setting for when you switch it back on.
+
+### Pictures you can drag
+
+The points on the pictures set the knobs beside them: the pedal's wave, the envelope filter, the phaser and the chorus
+(**FX**), the microphone in front of its speaker, the reverb and the echoes (**Space**), the bands (**EQ**), the threshold
+and ratio (**Dynamics**) and the LFOs' speed (**Mod**). Hold **Shift** for small steps and double-click a point to reset it.
+The filter, phaser and chorus pictures move with the sound.
 
 ### Choosing from lists
 
@@ -144,7 +155,7 @@ oversampling quality all work this way. Switches with two states simply toggle.
 ![Keyboard strip](images/section_keyboard.png)
 
 A playable 49-key keyboard (keys light up for notes being played, from the mouse or MIDI),
-a **Sustain** switch and the pitch / modulation wheel displays. The modulation wheel adds
+a **Sustain** switch and the **pitch** and **modulation wheels**, which follow your keyboard and can be dragged. The modulation wheel adds
 tremolo / vibrato depth.
 
 ### Easy controls

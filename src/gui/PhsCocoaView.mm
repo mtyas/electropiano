@@ -378,6 +378,25 @@ private:
     CGContextRestoreGState(ctx);
 }
 
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea* old in [[[self trackingAreas] copy] autorelease]) if ([old owner] == self) [self removeTrackingArea:old];
+    NSTrackingArea* area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                        options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+                                                          owner:self userInfo:nil];
+    [self addTrackingArea:area];
+    [area release];
+}
+// The timer repaints what these change
+- (void)mouseMoved:(NSEvent*)event {
+    const NSPoint p = [self localPoint:event];
+    if (editor_) editor_->mouseMove(p.x, p.y);
+}
+- (void)mouseExited:(NSEvent*)event {
+    (void)event;
+    if (editor_) editor_->mouseLeave();
+}
+
 - (NSPoint)localPoint:(NSEvent*)event {
     const NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
     return NSMakePoint(p.x / zoom_, p.y / zoom_);
