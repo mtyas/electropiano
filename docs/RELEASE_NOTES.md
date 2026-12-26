@@ -107,9 +107,9 @@ controls and your own tunings.
 
 | File | Contents |
 |---|---|
-| `electropiano-v0.85-macOS-Universal.zip` | CLAP, VST3, AU, LV2, standalone app (Apple Silicon + Intel) |
-| `electropiano-v0.85-Windows-x64.zip` | CLAP, VST3, LV2 |
-| `electropiano-v0.85-Linux-x64.tar.gz` | CLAP, VST3, LV2 (X11) |
+| `electropiano-v0.86-macOS-Universal.zip` | CLAP, VST3, AU, LV2, standalone app (Apple Silicon + Intel) |
+| `electropiano-v0.86-Windows-x64.zip` | CLAP, VST3, LV2 |
+| `electropiano-v0.86-Linux-x64.tar.gz` | CLAP, VST3, LV2 (X11) |
 
 Installation and every control are explained in the
 [user manual](https://github.com/mtyas/electropiano/blob/main/docs/MANUAL.md). The macOS builds are
