@@ -8,6 +8,7 @@
 #include <sstream>
 #include <iostream>
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <cstdlib>
 #include <initializer_list>
@@ -35,6 +36,35 @@ inline const char* getCategoryName(PresetCategory cat) {
         case PresetCategory::OtherKeyboards: return "Clavinet, Grand & Pianet";
     }
     return "General";
+}
+
+// The instrument that a set of values plays. The window's instrument row, the preset groups and the names all go by this:
+// a Rhodes and a Wurlitzer are only that with their own resonator and pickup; anything else mixed from their parts is a Hybrid.
+enum InstrumentKind { kKindRhodes = 0, kKindWurlitzer, kKindClavinet, kKindGrand, kKindPianet, kKindHybrid, kNumKinds };
+static constexpr const char* kKindNames[kNumKinds] = {"Rhodes", "Wurlitzer", "Clavinet", "Electric Grand", "Pianet", "Hybrid"};
+
+inline InstrumentKind instrumentKind(const float* values) {
+    switch (stepIndex(values[kParamKeyboard], 3)) {
+        case kInstClavinet: return kKindClavinet;
+        case kInstGrand: return kKindGrand;
+        case kInstPianet: return kKindPianet;
+        default: break;
+    }
+    const bool reed = stepIndex(values[kParamResonator], 1) == 1, electrostatic = stepIndex(values[kParamPickupType], 1) == 1;
+    const int model = stepIndex(values[kParamModelType], 3);
+    if (!reed && !electrostatic && model <= 1) return kKindRhodes;
+    if (reed && electrostatic && model == 2) return kKindWurlitzer;
+    return kKindHybrid;
+}
+
+inline std::string instrumentName(const float* values) {
+    const InstrumentKind kind = instrumentKind(values);
+    if (kind == kKindWurlitzer) return "Wurlitzer 200A";
+    if (kind != kKindRhodes) return kKindNames[kind];
+    static const char* years[3] = {"Rhodes Mk I", "Rhodes Mk II", "Rhodes Mk V"};
+    const int year = stepIndex(values[kParamEra], 2);
+    if (stepIndex(values[kParamModelType], 3) == 1) return year == 0 ? "Rhodes Dyno" : std::string(years[year]) + " Dyno";
+    return years[year];
 }
 
 struct PresetItem {
@@ -248,8 +278,60 @@ inline std::vector<PresetItem> buildFactoryPresets() {
             "A brighter pickup, driven, with the tremolo of the sixties singles.", I::MkI,
             {{kParamKeyboard, 1.0f}, {kParamTineBell, 0.95f}, {kParamTremoloDepth, 0.45f}, {kParamTremoloRate, 0.55f}, {kParamPreampDrive, 0.60f},
              {kParamCabType, 3.0f / 9.0f}, {kParamReverbMix, 0.10f}}),
+
+        // --- Since 0.86. New presets go at the end: projects from before 0.86 count the presets ---
+        makeFactoryPreset("Clavinet Phase", C::OtherKeyboards,
+            "Both pickups, the Treble rocker and a slow phaser: verse-long riffs.", I::MkI,
+            {{kParamKeyboard, 1.0f / 3.0f}, {kParamClavPickups, 2.0f / 3.0f}, {kParamClavTone, 0.5f}, {kParamPhaserMix, 0.60f}, {kParamPhaserRate, 0.22f},
+             {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.36f}, {kParamReverbMix, 0.10f}}),
+        makeFactoryPreset("Clavinet Dub Stabs", C::OtherKeyboards,
+            "Half muted, with dark tape repeats and a spring behind it.", I::MkI,
+            {{kParamKeyboard, 1.0f / 3.0f}, {kParamClavPickups, 1.0f / 3.0f}, {kParamMute, 0.35f}, {kParamDelayMix, 0.42f}, {kParamDelayTime, 0.66f},
+             {kParamDelayFeedback, 0.58f}, {kParamReverbType, 1.0f / 3.0f}, {kParamReverbMix, 0.24f}, {kParamTremoloDepth, 0.0f}}),
+        makeFactoryPreset("Clavinet Harpsichord", C::OtherKeyboards,
+            "The soft rocker off, long strings and a small hall: nearer to 1730 than to 1973.", I::MkI,
+            {{kParamKeyboard, 1.0f / 3.0f}, {kParamClavPickups, 2.0f / 3.0f}, {kParamClavTone, 0.25f}, {kParamTineDecay, 0.76f}, {kParamTremoloDepth, 0.0f},
+             {kParamPreampDrive, 0.12f}, {kParamCabinet, 0.10f}, {kParamReverbMix, 0.30f}, {kParamReverbDecay, 0.52f}}),
+        makeFactoryPreset("Grand in the Room", C::OtherKeyboards,
+            "Clean and wide, with a little of a real room: the electric grand as a piano.", I::MkI,
+            {{kParamKeyboard, 2.0f / 3.0f}, {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.10f}, {kParamCabinet, 0.15f}, {kParamStereoSpread, 0.55f},
+             {kParamReverbMix, 0.26f}, {kParamReverbDecay, 0.40f}, {kParamBassBoost, 0.56f}}),
+        makeFactoryPreset("Palm-Muted Grand", C::OtherKeyboards,
+            "Felt on the strings: short, woody notes for patterns, with an echo in between.", I::MkI,
+            {{kParamKeyboard, 2.0f / 3.0f}, {kParamMute, 0.58f}, {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.28f}, {kParamDelayMix, 0.22f},
+             {kParamDelayTime, 0.50f}, {kParamReverbMix, 0.14f}, {kParamMasterVolume, 0.90f}}),
+        makeFactoryPreset("Saloon Grand", C::OtherKeyboards,
+            "The two strings of every key pulled apart, bright hammers and years of use.", I::MkI,
+            {{kParamKeyboard, 2.0f / 3.0f}, {kParamToneBarCoupling, 0.95f}, {kParamHammerHardness, 0.66f}, {kParamCondition, 0.45f}, {kParamTremoloDepth, 0.0f},
+             {kParamPreampDrive, 0.22f}, {kParamKeyNoise, 0.42f}, {kParamReverbMix, 0.12f}}),
+        makeFactoryPreset("Pianet Echo", C::OtherKeyboards,
+            "Soft reeds into a warm tape echo.", I::MkI,
+            {{kParamKeyboard, 1.0f}, {kParamTremoloDepth, 0.0f}, {kParamDelayMix, 0.32f}, {kParamDelayTime, 0.60f}, {kParamDelayFeedback, 0.45f},
+             {kParamReverbMix, 0.18f}, {kParamMasterVolume, 0.92f}}),
+        makeFactoryPreset("Pianet Fuzz Organ", C::OtherKeyboards,
+            "Sixties fuzz and a phaser, until the reeds sound like a cheap organ.", I::MkI,
+            {{kParamKeyboard, 1.0f}, {kParamTineDecay, 0.85f}, {kParamPedalType, 2.0f / 3.0f}, {kParamPedalAmount, 0.50f}, {kParamPedalTone, 0.45f},
+             {kParamPhaserMix, 0.45f}, {kParamPhaserRate, 0.30f}, {kParamTremoloDepth, 0.0f}, {kParamReverbMix, 0.12f}}),
+        makeFactoryPreset("Pianet Pulse", C::OtherKeyboards,
+            "Muted reeds, a deep fast tremolo and a room.", I::MkI,
+            {{kParamKeyboard, 1.0f}, {kParamMute, 0.18f}, {kParamTineBell, 0.75f}, {kParamTremoloDepth, 0.72f}, {kParamTremoloRate, 0.62f},
+             {kParamPreampDrive, 0.44f}, {kParamReverbMix, 0.20f}}),
+        makeFactoryPreset("Pianet Night Drive", C::OtherKeyboards,
+            "Chorus, a long dark plate and rounded reeds.", I::MkI,
+            {{kParamKeyboard, 1.0f}, {kParamTineBell, 0.42f}, {kParamTineDecay, 0.78f}, {kParamChorusMix, 0.50f}, {kParamReverbMix, 0.36f},
+             {kParamReverbDecay, 0.66f}, {kParamTremoloDepth, 0.0f}, {kParamMasterVolume, 0.95f}}),
+        makeFactoryPreset("Tine and Reed Together", C::AmbientFX,
+            "Blend at the middle: every key sounds a Rhodes tine and a Wurlitzer reed at once.", I::Hybrid,
+            {{kParamResMorph, 0.5f}, {kParamTremoloDepth, 0.25f}, {kParamCabinet, 0.30f}, {kParamReverbMix, 0.16f}}),
+        makeFactoryPreset("Glass Tines on a Comb", C::AmbientFX,
+            "Tines of glass on the Wurlitzer's pickup, with a long hall.", I::Hybrid,
+            {{kParamMaterial, 0.55f}, {kParamTineBell, 0.62f}, {kParamAmpType, 0.0f}, {kParamTremoloDepth, 0.0f}, {kParamPreampDrive, 0.25f},
+             {kParamReverbMix, 0.38f}, {kParamReverbDecay, 0.68f}, {kParamStereoSpread, 0.35f}}),
     };
 }
+
+// How many factory presets there were before projects remembered theirs by name
+static constexpr int kFactoryPresetsBefore086 = 39;
 
 static const std::vector<PresetItem> kExpandedFactoryPresets = buildFactoryPresets();
 
@@ -268,10 +350,46 @@ public:
     void setFavorite(int index, bool favorite) {
         if (index < 0 || index >= static_cast<int>(presets_.size())) return;
         presets_[static_cast<size_t>(index)].isFavorite = favorite;
-        try {
-            std::ofstream out(favoritesPath());
-            for (const auto& p : presets_) if (p.isFavorite) out << p.name << "\n";
-        } catch (...) {}
+        std::vector<std::string> names;
+        for (const auto& p : presets_) if (p.isFavorite) names.push_back(p.name);
+        writeNames(favoritesPath(), names);
+    }
+
+    // The presets loaded last, newest first, by name in Recent.txt beside the favourites
+    static constexpr size_t kMaxRecent = 24;
+    static std::string recentPath() {
+        return (std::filesystem::path(getUserPresetsDirectory()).parent_path() / "Recent.txt").string();
+    }
+    std::vector<int> getRecent() const {
+        std::vector<int> out;
+        for (const auto& name : recent_) if (const int i = indexOf(name); i >= 0) out.push_back(i);
+        return out;
+    }
+    void noteUsed(int index) {
+        const auto* p = getPreset(index);
+        if (!p) return;
+        const std::string name = p->name;
+        recent_ = readNames(recentPath()); // another window may have added to it
+        recent_.erase(std::remove(recent_.begin(), recent_.end(), name), recent_.end());
+        recent_.insert(recent_.begin(), name);
+        if (recent_.size() > kMaxRecent) recent_.resize(kMaxRecent);
+        writeNames(recentPath(), recent_);
+    }
+
+    int indexOf(const std::string& name) const {
+        for (size_t i = 0; i < presets_.size(); ++i) if (presets_[i].name == name) return static_cast<int>(i);
+        return -1;
+    }
+    // The user's preset that saving under this name would replace (-1: none)
+    int wouldReplace(const std::string& name) const {
+        const std::string path = pathFor(name);
+        for (size_t i = 0; i < presets_.size(); ++i)
+            if (presets_[i].isUserPreset && (presets_[i].name == name || std::filesystem::path(presets_[i].filePath) == std::filesystem::path(path))) return static_cast<int>(i);
+        return -1;
+    }
+    bool isFactoryName(const std::string& name) const {
+        const int i = indexOf(name);
+        return i >= 0 && !presets_[static_cast<size_t>(i)].isUserPreset;
     }
 
     static std::string getUserPresetsDirectory() {
@@ -322,7 +440,9 @@ public:
                 for (const auto& entry : std::filesystem::directory_iterator(dirPath)) {
                     if (entry.is_regular_file() && entry.path().extension() == ".phspreset") {
                         PresetItem item;
-                        if (loadPresetFile(entry.path().string(), item)) {
+                        bool read = false;
+                        try { read = loadPresetFile(entry.path().string(), item); } catch (...) {} // a damaged file does not hide the others
+                        if (read) {
                             item.isUserPreset = true;
                             item.filePath = entry.path().string();
                             presets_.push_back(item);
@@ -331,17 +451,20 @@ public:
                 }
             }
         } catch (...) {}
+        // The folder's own order is no order: the user's presets go by name
+        std::sort(presets_.begin() + static_cast<std::ptrdiff_t>(kExpandedFactoryPresets.size()), presets_.end(),
+                  [](const PresetItem& a, const PresetItem& b) { return lower(a.name) < lower(b.name); });
         applyFavorites();
+        recent_ = readNames(recentPath());
+    }
+
+    static std::string lower(std::string t) {
+        for (auto& ch : t) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return t;
     }
 
     void applyFavorites() {
-        std::ifstream in(favoritesPath());
-        std::vector<std::string> names;
-        std::string line;
-        while (std::getline(in, line)) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (!line.empty()) names.push_back(line);
-        }
+        const std::vector<std::string> names = readNames(favoritesPath());
         for (auto& p : presets_) p.isFavorite = std::find(names.begin(), names.end(), p.name) != names.end();
     }
 
@@ -364,15 +487,8 @@ public:
         ensureUserPresetDirectory();
         if (name.empty() || !params) return false;
 
-        // Sanitize filename
-        std::string safeName = name;
-        for (char& c : safeName) {
-            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
-                c = '_';
-            }
-        }
-
-        const std::string filePath = getUserPresetsDirectory() + "/" + safeName + ".phspreset";
+        std::string filePath = pathFor(name);
+        if (const int old = wouldReplace(name); old >= 0) filePath = presets_[static_cast<size_t>(old)].filePath;
         std::ofstream out(filePath);
         if (!out) return false;
 
@@ -392,6 +508,51 @@ public:
         return true;
     }
 
+    // Keeps its star. Refuses a name that another preset has
+    bool renameUserPreset(int index, const std::string& name) {
+        const auto* old = getPreset(index);
+        if (!old || !old->isUserPreset || name.empty()) return false;
+        const PresetItem item = *old;
+        if (name == item.name) return true;
+        if (isFactoryName(name)) return false;
+        if (const int other = wouldReplace(name); other >= 0 && other != index) return false;
+        try {
+            // Under its own file name first, so that nothing is lost if the second step fails
+            std::ifstream in(item.filePath);
+            std::stringstream text;
+            std::string line;
+            bool named = false;
+            while (std::getline(in, line)) {
+                if (line.rfind("Name=", 0) == 0) { line = "Name=" + name; named = true; }
+                text << line << "\n";
+            }
+            in.close();
+            if (!named) text << "Name=" << name << "\n";
+            std::ofstream out(item.filePath);
+            out << text.str();
+            out.close();
+            if (!out) return false;
+            const std::filesystem::path to(pathFor(name));
+            if (!std::filesystem::exists(to)) std::filesystem::rename(item.filePath, to);
+        } catch (...) {
+            scanUserPresets();
+            return false;
+        }
+        const auto swapName = [&](const std::string& path) {
+            auto names = readNames(path);
+            std::replace(names.begin(), names.end(), item.name, name);
+            writeNames(path, names);
+        };
+        swapName(favoritesPath());
+        swapName(recentPath());
+        scanUserPresets();
+        return true;
+    }
+
+    // A deleted preset goes to a folder of its own beside the presets, from where it can be put back
+    static std::string deletedDirectory() {
+        return (std::filesystem::path(getUserPresetsDirectory()).parent_path() / "Deleted Presets").string();
+    }
     bool deleteUserPreset(int index) {
         if (index < 0 || index >= static_cast<int>(presets_.size())) return false;
         const auto& item = presets_[index];
@@ -399,7 +560,12 @@ public:
 
         try {
             if (std::filesystem::exists(item.filePath)) {
-                std::filesystem::remove(item.filePath);
+                std::filesystem::create_directories(deletedDirectory());
+                const std::filesystem::path from(item.filePath);
+                std::filesystem::path to = std::filesystem::path(deletedDirectory()) / from.filename();
+                for (int n = 2; std::filesystem::exists(to); ++n)
+                    to = std::filesystem::path(deletedDirectory()) / (from.stem().string() + " " + std::to_string(n) + from.extension().string());
+                std::filesystem::rename(from, to);
             }
         } catch (...) {
             return false;
@@ -411,6 +577,33 @@ public:
 
 private:
     std::vector<PresetItem> presets_;
+    std::vector<std::string> recent_;
+
+    static std::string pathFor(const std::string& name) {
+        std::string safeName = name;
+        for (char& c : safeName) {
+            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+                c = '_';
+            }
+        }
+        return getUserPresetsDirectory() + "/" + safeName + ".phspreset";
+    }
+    static std::vector<std::string> readNames(const std::string& path) {
+        std::ifstream in(path);
+        std::vector<std::string> names;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (!line.empty()) names.push_back(line);
+        }
+        return names;
+    }
+    static void writeNames(const std::string& path, const std::vector<std::string>& names) {
+        try {
+            std::ofstream out(path);
+            for (const auto& n : names) out << n << "\n";
+        } catch (...) {}
+    }
 
     bool loadPresetFile(const std::string& path, PresetItem& outItem) {
         std::ifstream in(path);

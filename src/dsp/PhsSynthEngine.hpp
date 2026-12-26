@@ -192,6 +192,9 @@ public:
         snapRequested_.store(true, std::memory_order_release); // a new preset jumps, it does not glide
     }
 
+    // The preset the settings came from, when the list has changed around it (-1: none)
+    void setCurrentPreset(int presetIdx) { currentPreset_.store(presetIdx, std::memory_order_relaxed); }
+
     int getCurrentPreset() const {
         return currentPreset_.load(std::memory_order_relaxed);
     }
@@ -920,7 +923,7 @@ public:
     // =========================================================================
     // STATE
     // 'PHSE', version, preset index, parameter count, the parameters, their MIDI controllers (one
-    // byte each), then chunks of four letters, a byte count and the bytes: TUNE (tuning), KEYS
+    // byte each), then chunks of four letters, a byte count and the bytes: NAME (the preset's), TUNE (tuning), KEYS
     // (per-key voicing), CABI (own cabinet). Unknown chunks are skipped; parameters a state does
     // not have take their defaults. Version 7 (before 0.85) had a fixed count and only TUNE.
     // =========================================================================
@@ -940,6 +943,7 @@ public:
             put(&length, 4);
             put(p, n);
         };
+        if (const auto* preset = presetManager_.getPreset(getCurrentPreset())) chunk("NAME", preset->name.data(), preset->name.size());
         const std::string tune = tuning_.serialize(), keys = keyVoicing_.serialize();
         chunk("TUNE", tune.data(), tune.size());
         if (!keys.empty()) chunk("KEYS", keys.data(), keys.size());
@@ -974,7 +978,10 @@ public:
         }
         if (size < end) return false;
 
-        currentPreset_.store(std::clamp(static_cast<int>(head[2]), 0, presetManager_.getPresetCount() - 1), std::memory_order_relaxed);
+        // Projects from before 0.86 only have the preset's number, and the user's own came in no order at all
+        int preset = static_cast<int>(head[2]);
+        const bool ownPreset = preset >= kFactoryPresetsBefore086;
+        if (preset < 0 || ownPreset) preset = -1;
         for (auto& c : ccToParam_) c.store(-1, std::memory_order_relaxed);
         for (uint32_t i = 0; i < kNumParams; ++i) {
             float v = kParamMetadata[i].defaultValue;
@@ -989,6 +996,16 @@ public:
         }
         snapRequested_.store(true, std::memory_order_release);
 
+        // The user's own preset is known again by its settings
+        if (ownPreset) {
+            const auto& all = presetManager_.getPresets();
+            for (size_t p = kExpandedFactoryPresets.size(); p < all.size() && preset < 0; ++p) {
+                bool same = true;
+                for (uint32_t i = 0; i < kNumParams && same; ++i) same = std::fabs(all[p].values[i] - targetParams_[i].load(std::memory_order_relaxed)) < 1e-4f;
+                if (same) preset = static_cast<int>(p);
+            }
+        }
+
         // What a state does not mention goes back to its beginning
         bool tuned = false, voiced = false;
         std::shared_ptr<const ImpulseResponse> cabinet;
@@ -998,11 +1015,13 @@ public:
             const uint8_t* body = bytes + at + 8;
             if (length > size - at - 8) break;
             const std::string text(reinterpret_cast<const char*>(body), length);
-            if (std::memcmp(bytes + at, "TUNE", 4) == 0) tuned = tuning_.deserialize(text);
+            if (std::memcmp(bytes + at, "NAME", 4) == 0) preset = presetManager_.indexOf(text);
+            else if (std::memcmp(bytes + at, "TUNE", 4) == 0) tuned = tuning_.deserialize(text);
             else if (std::memcmp(bytes + at, "KEYS", 4) == 0) { keyVoicing_.deserialize(text); voiced = true; }
             else if (std::memcmp(bytes + at, "CABI", 4) == 0) cabinet = ImpulseResponse::fromBytes(body, length);
             at += 8u + length;
         }
+        currentPreset_.store(preset, std::memory_order_relaxed);
         if (!tuned) tuning_.resetToEqual();
         if (!voiced) keyVoicing_.resetAll();
         if (cabinet || getCabinet()) setCabinet(std::move(cabinet));

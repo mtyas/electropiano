@@ -436,6 +436,8 @@ private:
         case 53: handled = editor_->keyAction(phs::gui::Key::Escape); break;
         case 36: case 76: handled = editor_->keyAction(phs::gui::Key::Enter); break;
         case 51: handled = editor_->keyAction(phs::gui::Key::Backspace); break;
+        case 126: handled = editor_->keyAction(phs::gui::Key::Up); break;
+        case 125: handled = editor_->keyAction(phs::gui::Key::Down); break;
         default: {
             NSString* chars = [event characters];
             for (NSUInteger i = 0; i < [chars length]; ++i) handled |= editor_->keyChar([chars characterAtIndex:i]);

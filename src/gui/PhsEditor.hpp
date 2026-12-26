@@ -9,6 +9,7 @@
 #include "../dsp/PhsTuningLibrary.hpp"
 #include "PhsCanvas.hpp"
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -40,7 +41,7 @@ struct EditorHost {
     std::function<std::string()> chooseImpulseFile;
 };
 
-enum class Key { Escape, Enter, Backspace };
+enum class Key { Escape, Enter, Backspace, Up, Down };
 
 class Editor {
 public:
@@ -76,8 +77,15 @@ private:
     friend struct EditorTest;
     enum class PanelKind { Resonator, Pickup, Amp, EnvFilter, Phaser, Chorus, Echo, Reverb, Output };
     struct Knob { uint32_t paramId; Rect rect; float radius; bool bipolar; };
-    struct Panel { Rect rect; PanelKind kind; };
+    // page: where this module is shown in full (0: nowhere else)
+    struct Panel { Rect rect; PanelKind kind; int page = 0; Rect title{}; };
+    // A row of choices for one stepped parameter, all of them in sight
+    struct Choice { uint32_t param; Rect rect; std::vector<const char*> labels; const char* caption; Rect captionRect; };
     struct Stages { bool reed = false, electrostatic = false, amp200A = false; int keyboard = 0; };
+    // The instrument shown: a mix that happens to be a Rhodes or a Wurlitzer stays under Hybrid while it is being put together
+    InstrumentKind instrument() const;
+    void chooseInstrument(InstrumentKind kind);
+    void syncLayout();
     struct MenuItem { std::string label; int action; };
     // A point on a picture that sets one or two parameters when it is dragged. norm turns a
     // position on the picture into a parameter's 0..1
@@ -94,14 +102,18 @@ private:
     bool knobInactive(uint32_t id, const Stages& s) const;
 
     void drawHeader(Canvas& c);
-    void drawStageStrip(Canvas& c);
+    void drawInstruments(Canvas& c);
+    void drawInstrumentIcon(Canvas& c, InstrumentKind kind, const Rect& r, Color col) const;
+    void drawChoice(Canvas& c, const Choice& ch);
+    bool mouseDownChoice(float x, float y);
+    void drawNote(Canvas& c);
     void drawPanels(Canvas& c);
     void drawKnob(Canvas& c, const Knob& k, bool dragged);
     void drawModPanel(Canvas& c);
     void drawPageBar(Canvas& c);
     void drawPage(Canvas& c);
     void drawLabMod(Canvas& c, const Rect& area);
-    void drawLabMacros(Canvas& c, const Rect& area);
+    void drawLabMaterials(Canvas& c, const Rect& area);
     void drawLabFx(Canvas& c, const Rect& area);
     void drawLfoView(Canvas& c, const Rect& r, int lfo);
     // Pictures (PhsEditorViews.cpp)
@@ -187,7 +199,17 @@ private:
     bool keyRect(int note, Rect& out) const;
     int noteAtPoint(float x, float y) const;
     void sendMidi(uint8_t status, uint8_t d1, uint8_t d2);
+    // The presets of the browser's groups; the search narrows the one shown
+    enum PresetGroup { kGroupAll, kGroupFavourites, kGroupRecent, kGroupOwn, kGroupKinds, kNumGroups = kGroupKinds + kNumKinds };
+    std::vector<int> presetsIn(int group) const;
     std::vector<int> visiblePresets() const;
+    static const char* groupName(int group);
+    void loadPresetAt(int index);
+    void stepPreset(int direction);
+    void randomPreset();
+    void showSelectedPreset();
+    void openSave(bool rename);
+    void confirmSave();
     Rect presetListRect() const;
     void runMenuAction(int action);
     uint64_t stateHash() const;
@@ -202,11 +224,19 @@ private:
 
     std::vector<Knob> knobs_;
     std::vector<Panel> panels_;
-    Rect modelButtons_[4]{}, modelSelector_{};
-    Rect presetPrev_{}, presetBox_{}, presetNext_{}, undoBtn_{}, redoBtn_{}, midiBtn_{}, aboutBtn_{};
-    Rect strip_{};
-    Rect stageRects_[3][2]{};
-    float stageLabelX_[3]{};
+    std::vector<Choice> choices_;
+    Rect instrumentTiles_[kNumKinds]{};
+    int laidOutFor_ = -1;
+    bool mixing_ = false; // the user is putting a hybrid together, from the preset loaded then
+    int mixingPreset_ = -1;
+    Rect presetPrev_{}, presetBox_{}, presetNext_{}, saveBtn_{}, undoBtn_{}, redoBtn_{}, midiBtn_{}, aboutBtn_{};
+    // One note of the instrument as it is set, played out of hearing for its picture
+    Rect noteView_{};
+    std::unique_ptr<PhsVoice> noteVoice_;
+    std::array<float, kNumParams> noteParams_{};
+    std::vector<float> noteWave_;
+    static constexpr int kNotePts = 150;
+    float noteSpec_[kNotePts]{};
     Rect performance_{}, pedal_{}, pitchWheel_{}, modWheel_{}, keyboard_{}, easyArea_{};
     // The four Easy knobs, in the performance strip on every page
     std::vector<Knob> easyKnobs_;
@@ -217,17 +247,18 @@ private:
     std::vector<Toggle> panelToggles_; // Sound page panel headers (fixed by the layout)
     std::vector<Toggle> toggles_;      // the other pages' switches (rebuilt as they draw)
 
-    // Preset browser (tab 6 = favourites; typing filters the list)
+    // Preset browser: groups on the left, their presets on the right; typing filters the list
     bool browserOpen_ = false;
-    Rect browserRect_{}, browserClose_{}, browserSave_{}, browserDelete_{}, tabRects_[8]{}, searchRect_{};
-    bool favoritesOnly_ = false;
+    Rect browserRect_{}, browserClose_{}, browserSave_{}, browserDelete_{}, browserRename_{}, browserRandom_{}, groupRects_[kNumGroups]{}, searchRect_{};
+    int group_ = kGroupAll;
+    int lastClickedPreset_ = -1;
     std::string search_;
-    PresetCategory category_ = PresetCategory::All;
     int listScroll_ = 0;
     int selectedPreset_ = -1;
 
     // Save-name dialog
-    bool saveOpen_ = false;
+    bool saveOpen_ = false, renaming_ = false;
+    std::string saveNote_;
     std::string saveName_;
     Rect saveRect_{}, saveOk_{}, saveCancel_{}, saveClose_{};
 
@@ -238,8 +269,9 @@ private:
     // Modulation & expression panel
     struct Stepper { uint32_t paramId; Rect rect; };
     struct Slider { uint32_t paramId; Rect rect; };
-    enum Page { kPageSound, kPageMod, kPageMacros, kPageFx, kPageSpace, kPageEq, kPageDynamics, kPageKeys, kPagePlay, kNumPages };
-    static constexpr float kPageTabWidths[kNumPages] = {72.0f, 56.0f, 76.0f, 46.0f, 66.0f, 46.0f, 88.0f, 54.0f, 56.0f};
+    // In the order of the signal, then what moves and plays it
+    enum Page { kPageSound, kPageFx, kPageSpace, kPageEq, kPageDynamics, kPageMod, kPageLab, kPageKeys, kPagePlay, kNumPages };
+    static constexpr float kPageTabWidths[kNumPages] = {72.0f, 50.0f, 66.0f, 46.0f, 88.0f, 56.0f, 50.0f, 56.0f, 56.0f};
     int page_ = kPageSound;
     Rect pageTabs_[kNumPages]{};
     float pageBarY_ = 640.0f;
