@@ -159,6 +159,8 @@ LRESULT CALLBACK EditorWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (wp == VK_ESCAPE) handled = self->editor->keyAction(phs::gui::Key::Escape);
                 else if (wp == VK_RETURN) handled = self->editor->keyAction(phs::gui::Key::Enter);
                 else if (wp == VK_BACK) handled = self->editor->keyAction(phs::gui::Key::Backspace);
+                else if (wp == VK_UP) handled = self->editor->keyAction(phs::gui::Key::Up);
+                else if (wp == VK_DOWN) handled = self->editor->keyAction(phs::gui::Key::Down);
                 if (handled) { InvalidateRect(hwnd, nullptr, FALSE); return 0; }
             }
             break;

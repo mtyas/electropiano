@@ -189,6 +189,8 @@ void eventLoop(X11Editor* e) {
                     if (ks == XK_Escape) e->editor->keyAction(phs::gui::Key::Escape);
                     else if (ks == XK_Return || ks == XK_KP_Enter) e->editor->keyAction(phs::gui::Key::Enter);
                     else if (ks == XK_BackSpace) e->editor->keyAction(phs::gui::Key::Backspace);
+                    else if (ks == XK_Up) e->editor->keyAction(phs::gui::Key::Up);
+                    else if (ks == XK_Down) e->editor->keyAction(phs::gui::Key::Down);
                     else for (int i = 0; i < n; ++i) e->editor->keyChar(static_cast<unsigned char>(buf[i]));
                     needsPaint = true;
                     break;

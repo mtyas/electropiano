@@ -1,6 +1,6 @@
 # electropiano — User Manual
 
-**Version 0.85** · by Matthew Tyas (mtyas) · GPL-3.0
+**Version 0.86** · by Matthew Tyas (mtyas) · GPL-3.0
 
 ![electropiano with a Rhodes Mk I preset and a chord held](images/editor_sound.png)
 
@@ -8,19 +8,19 @@ electropiano is a physically modelled electric piano. Nothing in it is sampled: 
 is computed from the mechanics and electronics of the instruments, so it responds to your
 playing the way the real thing does, and you can reach inside and change how it is built.
 
-It models two classic instruments:
+It holds six instruments, in one row at the top of the window:
 
-- the **Fender Rhodes** (Mk I and Dyno-My-Piano voicings) — a felt hammer striking a steel
-  tine, read by a magnetic pickup; and
-- the **Wurlitzer 200A** — a hammer striking a steel reed, read by an electrostatic pickup and
-  amplified by the 200A's own circuit.
-
-What makes electropiano different is that each instrument is built from **stages you can
-swap**: put a Rhodes tine in front of the Wurlitzer's pickup and amplifier, or a Wurlitzer
-reed on a Rhodes pickup, and every combination in between.
+- the **Rhodes** (Mk I, Mk II and Mk V, each with or without the Dyno-My-Piano rebuild): a felt
+  hammer striking a steel tine, read by a magnetic pickup;
+- the **Wurlitzer 200A**: a hammer striking a steel reed, read by an electrostatic pickup and
+  amplified by the 200A's own circuit;
+- the **Clavinet**, the **Electric Grand** and the **Pianet**: strings struck by rubber tangents,
+  strings struck by leather hammers, and reeds plucked by sticky pads;
+- and the **Hybrid**, which you put together yourself: a Rhodes tine in front of the Wurlitzer's
+  pickup and amplifier, a Wurlitzer reed on a Rhodes pickup, and every combination in between.
 
 On top of the instruments sits a modern production layer: **per-note MPE expression**, a
-**modulation matrix** with two LFOs, "impossible instrument" **macros** (tine material, several
+**modulation matrix** with two LFOs, a **Lab** of things no factory made (tines of glass, several
 pickups, audio-rate gap FM, tine-to-reed morphing), a miked **cabinet** section, a four-band
 **mastering EQ** and a full **compressor and limiter**.
 
@@ -30,13 +30,13 @@ pickups, audio-rate gap FM, tine-to-reed morphing), a miked **cabinet** section,
 
 1. [Installing](#1-installing)
 2. [A quick tour](#2-a-quick-tour)
-3. [The signal chain](#3-the-signal-chain)
-4. [Resonator controls](#4-resonator-controls)
-5. [Pickup and tone controls](#5-pickup-and-tone-controls)
+3. [The instruments](#3-the-instruments)
+4. [Tines, reeds and strings](#4-tines-reeds-and-strings)
+5. [Pickups](#5-pickups)
 6. [Amp](#6-amp)
 7. [Effects](#7-effects)
 8. [Modulation and expression](#8-modulation-and-expression)
-9. [Macros: the impossible instrument](#9-macros-the-impossible-instrument)
+9. [Lab: the impossible instrument](#9-lab-the-impossible-instrument)
 10. [Space: reverb, echo and cabinets](#10-space-reverb-echo-and-cabinets)
 11. [Mastering EQ and dynamics](#11-mastering-eq-and-dynamics)
 12. [Play: tuning, pedals and realism](#12-play-tuning-pedals-and-realism)
@@ -85,40 +85,41 @@ set **Zoom** (75 – 200 %) on the Play page; the zoom is remembered.
 
 From left to right:
 
-- **Instrument** — `Mk I`, `Dyno`, `200A`, `Hybrid`. Each button sets a whole instrument: its
-  voicing *and* its three stages (see below). Choose one as a starting point.
-- **Preset** — `‹` and `›` step through presets; click the name to open the preset browser.
-- **Undo / Redo** — every knob move, preset change and stage change can be undone.
+- **The instrument** you are playing, under the name.
+- **Preset** — `‹` and `›` step through the presets of the group chosen in the browser; click the name to open the
+  [preset browser](#13-presets).
+- **SAVE** — keeps the sound as a preset of your own.
+- **Undo / Redo** — every knob move, preset and instrument change can be undone.
 - **MIDI** — MIDI-learn mode (see [section 14](#14-playing-midi-and-automation)).
 - **i** — about electropiano and the work it builds on.
 
-### Signal chain
+### Instruments
 
-![Signal chain strip](images/section_signal_chain.png)
+![The six instruments](images/section_instruments.png)
 
-Three switches, read left to right: what vibrates (**Resonator**), what turns the vibration
-into a voltage (**Pickup**) and what amplifies it (**Amp**). The panels below change their
-names and controls to match what you select.
+One click opens an instrument, with its own pickup and amplifier. The panels below then show **only what that
+instrument has**. Your knobs and effects stay as they are, and one undo goes back. See
+[section 3](#3-the-instruments).
 
 ### Pages
 
 ![The page bar](images/editor_sound.png)
 
-Under the signal chain a **page bar** switches the middle of the window between nine pages.
-The header, signal chain, keyboard and the live read-outs at the right of the bar stay on screen
+Under the instruments a **page bar** switches the middle of the window between nine pages.
+The header, instruments, keyboard and the live read-outs at the right of the bar stay on screen
 on every page: **CPU** (the share of the real-time budget the plugin is using), voices in use out
 of the polyphony, the **output meters** (peak L / R) and the compressor's gain reduction.
 
 | Page | What it holds |
 |---|---|
-| **Sound** | The instrument panels: resonator, pickup, amp, filter, phaser, chorus, echo, reverb, output. Each effect has an **on / off** switch in its title. |
-| **Mod** | Two LFOs with a live view of each, the six-slot modulation matrix (each slot shows what it is doing right now), MPE expression, tempo sync and oversampling. |
-| **Macros** | Material, pickups, gap FM and morph. |
+| **Sound** | The instrument, its pickup, the amp, and the main controls of every effect, each with an **on / off** switch in its title. **Click a title with an arrow** (`REVERB ›`) to open the page with the rest of that effect. |
 | **FX** | A stomp box, and the envelope filter, phaser and chorus with all their controls. |
 | **Space** | Cabinets and microphone (or your own impulse response), reverb and tape echo. |
 | **EQ** | A four-band parametric mastering equaliser with an interactive curve and live spectrum. |
 | **Dynamics** | Compressor and output limiter, with transfer curve and gain-reduction history. |
-| **Keys** | The other keyboards (Clavinet, electric grand, Pianet), the Rhodes years, velocity calibration, action noise, and a voicing for every key. |
+| **Mod** | Two LFOs with a live view of each, the six-slot modulation matrix (each slot shows what it is doing right now), MPE expression, tempo sync and oversampling. |
+| **Lab** | Material, several pickups, gap FM and morph. |
+| **Keys** | Velocity calibration, action noise, and a voicing for every key. |
 | **Play** | Tuning and microtuning (Scala), transpose, polyphony, condition, sympathetic resonance, key spread, A/B compare and zoom. |
 
 ### Knobs
@@ -178,42 +179,35 @@ pointer stays on the knob's own setting, so you can still turn it as usual.
 
 ---
 
-## 3. The signal chain
+## 3. The instruments
 
-| Stage | Choices | |
-|---|---|---|
-| **Resonator** | **Rhodes Tine** | A felt hammer strikes a cantilevered steel tine coupled to a tone bar. Simulated as a port-Hamiltonian system (Falaize & Hélie / PyPHS): energy is conserved exactly by the numerical scheme, so the hammer, tine and tone bar interact like real mechanics. |
-| | **Wurli Reed** | A hammer strikes a steel reed with a solder tip mass. OpenWurli's modal reed model, calibrated per note across the 200A's 64 reeds. |
-| **Pickup** | **Magnetic** | The Rhodes pickup: the tine tip moves through a magnet's field. Uses Falaize & Hélie's flux law, so the tone depends on where the tip sits relative to the pickup. Followed by the coil's resonance. |
-| | **Electrostatic** | The Wurlitzer pickup: the reed swings into a charged comb. Uses OpenWurli's field-solved capacitance law, the main source of the Wurlitzer's characteristic harmonics. |
-| **Amp** | **Suitcase** | A Rhodes-style preamp with smooth tube/JFET saturation and the Suitcase's stereo auto-pan tremolo. |
-| | **200A Circuit** | The Wurlitzer 200A's amplifier, simulated component by component (OpenWurli): two-transistor preamp, vibrato made by an LED-and-photoresistor inside the preamp's feedback loop (so it changes tone, not only volume), volume network and power amp. |
+| Instrument | What it is |
+|---|---|
+| **Rhodes** | A felt hammer strikes a steel tine coupled to a tone bar, in front of a magnetic pickup, into the Suitcase amp. Simulated as a port-Hamiltonian system (Falaize & Hélie / PyPHS): energy is conserved exactly by the numerical scheme, so hammer, tine and tone bar interact like real mechanics. The pickup follows their flux law, so the tone depends on where the tip sits. **Years** picks **Mk I**, **Mk II** (harder tips, tighter, less wood in the sound) or **Mk V** (longer hammer throw, a bigger clean bass, a quieter action). **DYNO** is the Dyno-My-Piano rebuild: closer, stronger pickups and more bell, on any of the three. |
+| **Wurlitzer** | The 200A, after OpenWurli: a steel reed with a solder tip, calibrated for each of the 64 reeds, swinging into a charged comb, into the 200A's own amplifier. |
+| **Clavinet** | A string pinned under a rubber tangent, two pickups, damped by yarn the moment you let go. **Pickups** chooses neck, bridge, both, or both out of phase (thin and funky). **Rockers** are the filter switches: Brilliant, Treble, Medium, Soft, or all open. **Mute** is the mute slider. |
+| **Electric Grand** | Leather hammers on short strings, two to a note, with piezo pickups under the bridge. **Detune** sets how far apart the two strings are, **Strike** where the hammer lands, **Mute** presses felt against them. |
+| **Pianet** | Reeds plucked by sticky pads: round and even, with little difference between soft and loud. |
+| **Hybrid** | Yours to put together: **Tine** or **Reed**, on a **Magnetic** or an **Electrostatic** pickup, into either amp. **Voiced as** chooses whose hammers and pickup voicing it takes (Mk I, Dyno, 200A, or a mix), and **Morph** moves from tine to reed while a note rings. |
 
-The instrument buttons set these for you:
+![A hybrid: Rhodes tine through the Wurlitzer pickup and amp](images/section_hybrid.png)
 
-| Instrument | Resonator | Pickup | Amp |
-|---|---|---|---|
-| Mk I | Rhodes Tine | Magnetic | Suitcase |
-| Dyno | Rhodes Tine (Dyno voicing) | Magnetic (closer, stronger pickups) | Suitcase |
-| 200A | Wurli Reed | Electrostatic | 200A Circuit |
-| Hybrid | Rhodes Tine | Electrostatic | 200A Circuit |
+The amplifier has its own switch in the **AMP** panel, so any instrument can play through the Suitcase or the
+200A circuit.
 
-The **Clavinet**, **electric grand** and **Pianet** are chosen on the [Keys page](#the-keys-page).
-They bring their own strings and pickups; the amp stage and everything after it stay yours. Click any
-instrument button, resonator or pickup to go back.
+The Clavinet, Electric Grand and Pianet are models of our own, tuned by ear and by published descriptions of the
+instruments, not measurements of a particular one.
 
-After choosing one, change any single stage in the strip:
-
-![A hybrid: Rhodes tine through the Wurlitzer pickup and amp](images/section_signal_chain_hybrid.png)
+**One note**, the picture beside or under the pickup, is middle C of the instrument as you have set it, before
+pedals, amp and effects: a few swings of its wave, and its overtones from low to high. It follows every knob.
 
 ---
 
-## 4. Resonator controls
+## 4. Tines, reeds and strings
 
-![Resonator and pickup panels, Rhodes](images/section_resonator_pickup.png)
+![The Rhodes: tines, hammers and pickup](images/section_resonator_pickup.png)
 
-The eight knobs in the left panel shape the struck object. Their names change with the
-resonator.
+The knobs in the left panel shape what is struck. For the Rhodes and the Wurlitzer:
 
 | Knob (Tine / Reed) | Rhodes tine | Wurlitzer reed |
 |---|---|---|
@@ -226,33 +220,36 @@ resonator.
 | **Thump / Attack** | Key-bed thud and felt click on the attack, plus the damper tap on release. | Level of the hammer's attack noise. |
 | **Touch** | Velocity response: left = heavy (soft playing stays gentle), right = light (full tone even when played softly). | Same; centre = OpenWurli's response. |
 
-With the reed selected:
+The Wurlitzer:
 
 ![Reed and electrostatic panels](images/section_reed_electrostatic.png)
 
 **Every reed and electrostatic control at its default position reproduces OpenWurli's
 calibrated Wurlitzer 200A exactly.** Turn them to depart from it.
 
+### Clavinet, Electric Grand and Pianet
+
+![The Clavinet](images/section_clavinet.png)
+
+| Knob | What it does |
+|---|---|
+| **Hardness** | How hard the tangent or hammer is: brighter, with more attack. (Clavinet, Grand) |
+| **Strike** | Where along the string the hammer lands. (Grand) |
+| **Brightness** | How much of the upper partials there is. |
+| **Decay** | How long a held note rings (×1.00 = as built). |
+| **Damper** | How quickly it stops when you let go. |
+| **Detune** | The two strings of each key pulled apart. (Grand) |
+| **Mute** | Felt against the strings or reeds: short and woody. |
+| **Clack / Thump** | The noise of the key and the hammer. |
+| **Touch** | Velocity response, from heavy to light. |
+
+![The Electric Grand](images/section_grand.png)
+
+![The Pianet](images/section_pianet.png)
+
 ### The Keys page
 
 ![The Keys page](images/editor_keys.png)
-
-**Instrument** picks what stands behind the keys:
-
-| Instrument | What it is |
-|---|---|
-| **Tine / Reed** | The Rhodes and Wurlitzer, set by the stages in the strip. |
-| **Clavinet** | A string pinned under a rubber tangent, two pickups, damped by yarn the moment you let go. **Clav Pickups** chooses neck, bridge, both, or both out of phase (thin and funky). **Clav Rockers** are the filter switches: Brilliant, Treble, Medium, Soft, or all open. |
-| **Electric Grand** | Leather hammers on short strings, two to a note, with piezo pickups under the bridge. **Detune** (the Tone Bar knob) sets how far apart the two strings are, **Strike** where the hammer lands. |
-| **Pianet** | Reeds plucked by sticky pads: round and even, with little difference between soft and loud. |
-
-- **Rhodes Years** (tines only): **Mk I**, **Mk II** (harder tips, tighter, less wood in the sound) or
-  **Mk V** (longer hammer throw, a bigger clean bass, a quieter action).
-- **Mute** presses felt against the strings: the Clavinet's mute slider, or palm muting on the grand.
-- On the Sound page the knobs take the names that fit; those an instrument has no use for are dimmed.
-
-These three are models of our own, tuned by ear and by published descriptions of the instruments, not
-measurements of a particular one.
 
 **Touch & action**
 
@@ -273,14 +270,13 @@ host: **Direct (before the amp)**, the pickups on their own for re-amping, and *
 
 ---
 
-## 5. Pickup and tone controls
+## 5. Pickups
 
 | Knob | Magnetic pickup | Electrostatic pickup |
 |---|---|---|
 | **Air Gap / Swing** | Horizontal distance from tine tip to pickup (mm). Closer = louder and more bark when you dig in. | How far the reed swings into the comb (×1.00 = factory). More swing = more harmonics. |
 | **Voicing / Rest Gap** | Vertical offset of the tine tip from the pickup centre (mm). **Small values approach the pure octave "bell"**; larger values give a rounder fundamental. This is the real Rhodes voicing adjustment. | How far outside the finger band the reed rests (0.085 mm on a real 200A). Changes the balance of even harmonics. |
 | **Coil Q / Plate C** | The coil's resonance: low = warm and dark, high = a singing presence peak. | Capacitance at the pickup plate (240 pF on a real 200A). Lower = higher corner = brighter. |
-| **Bass, Treble** | ±16 dB shelving tone controls (140 Hz / 2.8 kHz), after the amp. | Same. |
 
 ---
 
@@ -291,6 +287,7 @@ host: **Direct (before the amp)**, the pickups on their own for re-amping, and *
 | Knob | Suitcase | 200A Circuit |
 |---|---|---|
 | **Drive / Volume** | Preamp saturation: clean to gritty. | The 200A's volume pot feeding the power amp. Push it to drive the amp into its rails (default 80 %). |
+| **Bass, Treble** | ±16 dB shelving tone controls (140 Hz / 2.8 kHz), after the amp. | Same. |
 | **Tremolo / Vibrato** | Stereo auto-pan depth. | Vibrato depth: the photoresistor network inside the preamp's feedback loop. |
 | **Speed** | Pan rate. | Vibrato rate. The 200A's own oscillator runs at about 5.6 Hz; the knob speeds it up or slows it down. |
 | **Cabinet** | With the *Speaker (200A)* cabinet: character from direct (flat) up through small-speaker roll-off, cone saturation and thermal compression. With any other cabinet it becomes **Cab Drive**, how hard the speaker is pushed. See [Space](#10-space-reverb-echo-and-cabinets). | Same. |
@@ -321,7 +318,7 @@ The effects follow the amp, in this order:
 After the reverb come the [mastering EQ](#11-mastering-eq-and-dynamics), the **compressor** and
 the **limiter**, then the output.
 
-Every effect, the amp's tremolo (**TREM**), the EQ and the compressor has an **on / off** switch in
+Every effect, the amp's **TREMOLO**, the EQ and the compressor has an **on / off** switch in
 its title bar. Switching off keeps every setting.
 
 ### The FX page
@@ -398,19 +395,20 @@ controls; in **VST3**, polyphonic pressure is supported, and note expressions wh
 
 ---
 
-## 9. Macros: the impossible instrument
+## 9. Lab: the impossible instrument
 
-![The Macros page](images/editor_macros.png)
+![The Lab page](images/editor_lab.png)
 
-Because every part is simulated, you can go beyond what metal and magnets allow.
+Because every part is simulated, you can go beyond what metal and magnets allow. Controls that do nothing for the
+instrument you have chosen are dimmed.
 
 | Control | What it does |
 |---|---|
-| **Material** | Steel → glass → carbon fibre. Longer ring, stretched, inharmonic bell overtones and a louder chime as you move right, even with Chime turned low. Works on tines and reeds. |
+| **Material** | Steel → glass → carbon fibre. Longer ring, stretched, inharmonic bell overtones and a louder chime as you move right, even with Chime turned low. Works on tines, reeds and strings. |
 | **Pickups / Spread** | One to four magnetic pickups along the tine, summed in phase. **Spread** sets how far apart they are. The single-pickup bark gives way to a comb-like blend. Magnetic pickup only. |
 | **Gap FM / Ratio** | Swings the pickup gap and offset at an audio-rate multiple of every note's pitch (0.25× – 8×). A little adds shimmer; a lot is bell-like FM. It stays in tune because it follows the note. |
 | **Ratio Mode** | *Free* sweeps the ratio continuously; *Exact* snaps it to 1:4, 1:2, 1:1, 2:1, 3:1 … 8:1 for harmonic, tuned FM tones. |
-| **Morph** | Crossfades from the selected resonator to the other one **while the note rings**: a tine becomes a reed, or the other way round. Have Morph above zero when you play the note; automate or modulate it to sweep. |
+| **Morph** | Tines and reeds only (it is on the Hybrid's panel too). Crossfades from one to the other **while the note rings**: a tine becomes a reed, or the other way round. Have Morph above zero when you play the note; automate or modulate it to sweep. |
 
 The **partial map** on the right shows the resonator's overtones (height = level, brightness =
 ring time) and moves as you turn Material and Chime. It is an illustration of the model's
@@ -561,30 +559,36 @@ Click the preset name to open the browser:
 
 ![Preset browser](images/dialog_presets.png)
 
-- Filter by category with the tabs; **scroll** for more; click a preset to load it.
-- **Type** to search names and descriptions (**Enter** loads the first match, **Esc** clears).
-- Click the **star** next to a preset to make it a favourite; the **Favourites** tab lists them.
-- The line under the list describes the selected preset.
-- **Save Preset…** stores the current sound as a user preset. Type a name and press
-  **Enter** (or **Save**); **Esc** cancels.
+- **Groups** on the left: *All presets*, *Favourites*, *Last used*, *Your own*, and one for each instrument. Your own
+  presets are listed under their instrument too.
+- **Click** a preset to load it; the browser stays open so that you can go on listening. The **up** and **down** keys
+  step through the list, **double-click** or **Enter** closes it.
+- **Type** to search names, descriptions and instruments (`mk v`, `echo`). **Esc** clears the search, then closes.
+- **Random** loads something from the group you are in.
+- Click the **star** next to a preset to make it a favourite.
+- The arrows in the header stay in the group you chose here.
+- **Save…** (or **SAVE** in the header) stores the current sound as a preset of your own. If you already have one of that
+  name, the button says **Replace**.
 
 ![Saving a preset](images/dialog_save.png)
 
-- To delete a user preset, select it and click **Delete**. Factory presets can't be deleted.
-- User presets are files in:
+- **Rename…** and **Delete** work on your own presets. A renamed preset keeps its star; a deleted one is moved to the
+  folder `Deleted Presets` beside `Presets`, from where you can move it back.
+- Your presets are files in:
   - macOS: `~/Library/Application Support/mtyas/electropiano/Presets`
   - Windows: `%APPDATA%\mtyas\electropiano\Presets`
   - Linux: `~/.local/share/mtyas/electropiano/Presets`
 
 ### Factory presets
 
-| Category | Presets |
+| Instrument | Presets |
 |---|---|
-| **Rhodes** | 1973 Suitcase Mk I · 1977 Stage Mk I (DI) · Silver Top '71 Sparkle · Mellow Ballad Mk I · Barking Mk I Overdrive · Bell Octave Tine · Herbie Funk Wah-Pan · Phase-90 Stage Funk · 1980 Stage Mk II · 1984 Mk V |
-| **Wurlitzer** | 200A Factory (OpenWurli) · 200A Supertramp Stage · 200A Dry Session · 200A Cranked Bark · 200A Vibrato Lounge · 200A Tape Echo · 200A Psychedelic Phase |
-| **Dyno / Bells** | Dyno-My-Piano LA Bell · 80s Ballad Chorus EP · Dyno Tine Shimmer · Glass Tine |
-| **Hybrid / FX** | Hybrid: Tine into 200A · Hybrid: Reed into Suitcase · Reed on Magnetic, 200A Amp · Tine on Comb, Suitcase · Mu-Tron Funk Machine · Dub Echo Chamber · Ambient Tine Pad · Sub-Bark Bass EP · Lo-Fi Cassette Keys |
-| **Clav / Grand** | Clavinet D6 Funk · Clavinet Auto-Wah · Muted Clav Clicks · Clav Fuzz Riff · Electric Grand 1976 · 80s Grand & Chorus · Grand on the Edge · Pianet T · Pianet N Growl |
+| **Rhodes** | 1973 Suitcase Mk I · 1977 Stage Mk I (DI) · Silver Top '71 Sparkle · Mellow Ballad Mk I · Barking Mk I Overdrive · Bell Octave Tine · Herbie Funk Wah-Pan · Phase-90 Stage Funk · Dyno-My-Piano LA Bell · 80s Ballad Chorus EP · Dyno Tine Shimmer · Glass Tine · Mu-Tron Funk Machine · Dub Echo Chamber · Ambient Tine Pad · Sub-Bark Bass EP · 1980 Stage Mk II · 1984 Mk V |
+| **Wurlitzer** | 200A Factory (OpenWurli) · 200A Supertramp Stage · 200A Dry Session · 200A Cranked Bark · 200A Vibrato Lounge · 200A Tape Echo · 200A Psychedelic Phase · Lo-Fi Cassette Keys |
+| **Clavinet** | Clavinet D6 Funk · Clavinet Auto-Wah · Muted Clav Clicks · Clav Fuzz Riff · Clavinet Phase · Clavinet Dub Stabs · Clavinet Harpsichord |
+| **Electric Grand** | Electric Grand 1976 · 80s Grand & Chorus · Grand on the Edge · Grand in the Room · Palm-Muted Grand · Saloon Grand |
+| **Pianet** | Pianet T · Pianet N Growl · Pianet Echo · Pianet Fuzz Organ · Pianet Pulse · Pianet Night Drive |
+| **Hybrid** | Hybrid: Tine into 200A · Hybrid: Reed into Suitcase · Reed on Magnetic, 200A Amp · Tine on Comb, Suitcase · Tine and Reed Together · Glass Tines on a Comb |
 
 **200A Factory (OpenWurli)** is OpenWurli's calibrated Wurlitzer with every control at its
 reference position — a good place to start for an authentic 200A.
@@ -704,7 +708,7 @@ move the pickup gap and the coil resonance per note.
 **Modulation.** The matrix adds source × amount to each target's smoothed value before the voices and
 effects read it; voices re-derive what they need (modal damping, pickup geometry) when it moves.
 
-**Macros.** Material scales the tine's decay, the stretch of its bell modes and their pickup weight.
+**Lab.** Material scales the tine's decay, the stretch of its bell modes and their pickup weight.
 Several pickups sum Falaize & Hélie's flux law at offset positions; Gap FM modulates the gap and
 offset with a phasor locked to the note; Morph runs a tine and a reed in the same voice, each through
 its own pickup chain, and crossfades them with equal power.

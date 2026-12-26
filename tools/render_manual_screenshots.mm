@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
         playChord(engine, {48, 55, 60, 64, 71});
         shoot(view, "editor_rhodes.png", {
             {"section_header.png", 0, 726, 900, 50},
-            {"section_signal_chain.png", 0, 674, 900, 48},
+            {"section_instruments.png", 0, 672, 900, 52},
             {"section_resonator_pickup.png", 8, 398, 884, 240},
             {"section_effects.png", 8, 126, 884, 274},
             {"section_keyboard.png", 8, 6, 884, 122},
@@ -81,17 +81,17 @@ int main(int argc, char** argv) {
         float l[4096], r[4096];
         engine.processBlock(l, r, 4096);
 
-        // 2. Wurlitzer 200A (OpenWurli) and the stage-specific panels
-        engine.loadPreset(8, false);
-        shoot(view, "editor_wurlitzer.png", {
-            {"section_reed_electrostatic.png", 8, 398, 884, 240},
-            {"section_200a_amp.png", 8, 262, 440, 140},
-        });
-
-        // 3. A hybrid: Rhodes tine through the 200A circuit
-        engine.loadPreset(19, false);
-        shoot(view, "editor_hybrid.png", {{"section_signal_chain_hybrid.png", 0, 674, 900, 48}});
-
+        // 2. The other instruments: each brings its own panels
+        const struct { const char* preset; const char* picture; std::vector<Crop> crops; } instruments[] = {
+            {"200A Factory (OpenWurli)", "editor_wurlitzer.png", {{"section_reed_electrostatic.png", 8, 398, 884, 240}, {"section_200a_amp.png", 8, 262, 520, 140}}},
+            {"Clavinet D6 Funk", "editor_clavinet.png", {{"section_clavinet.png", 8, 398, 884, 240}}},
+            {"Electric Grand 1976", "editor_grand.png", {{"section_grand.png", 8, 398, 884, 240}}},
+            {"Pianet T", "editor_pianet.png", {{"section_pianet.png", 8, 398, 884, 240}}},
+            {"Hybrid: Tine into 200A", "editor_hybrid.png", {{"section_hybrid.png", 8, 398, 884, 240}}}};
+        for (const auto& i : instruments) {
+            engine.loadPreset(engine.getPresetManager().indexOf(i.preset), false);
+            shoot(view, i.picture, i.crops);
+        }
 
         // 3b. The pages: a held chord, a few slots filled in, a mastering curve, a compressed mix
         {
@@ -119,18 +119,18 @@ int main(int argc, char** argv) {
             playChord(engine, {40, 47, 52, 56, 59, 64});
             auto settle = [&]() { for (int i = 0; i < 40; ++i) engine.processBlock(l, r, 512); };
             settle();
-            // Page tab centres: Sound, Mod, Macros, FX, Space, EQ, Dynamics, Keys, Play
-            const float tabX[9] = {52, 116, 182, 243, 299, 355, 422, 493, 548};
+            // Page tab centres: Sound, FX, Space, EQ, Dynamics, Mod, Lab, Keys, Play
+            const float tabX[9] = {52, 113, 171, 227, 294, 366, 419, 472, 528};
             auto page = [&](int i, const char* name) {
                 ed->mouseDown(tabX[i], 655, false, 20.0 + i);
                 settle();
                 shoot(view, name);
             };
-            page(1, "editor_mod.png");
+            page(5, "editor_mod.png");
             ed->mouseDown(310, 447, false, 40.0);   // the first slot's target: opens the list
             shoot(view, "editor_mod_list.png");
             ed->keyAction(phs::gui::Key::Escape);
-            page(2, "editor_macros.png");
+            page(6, "editor_lab.png");
             // FX: a resonant envelope filter, a six-stage phaser with negative feedback, a wide chorus
             engine.setParamNormalized(kParamWahAmount, 0.45f);
             engine.setParamNormalized(kParamWahReso, 0.72f);
@@ -140,12 +140,12 @@ int main(int argc, char** argv) {
             engine.setParamNormalized(kParamPedalType, 1 / 3.0f);
             engine.setParamNormalized(kParamChorusMix, 0.4f);
             engine.setParamNormalized(kParamChorusWidth, 0.75f);
-            page(3, "editor_fx.png");
+            page(1, "editor_fx.png");
             for (uint32_t id : {kParamPedalType, kParamWahAmount, kParamWahReso, kParamPhaserMix, kParamPhaserStages, kParamPhaserFeedback,
                                 kParamChorusMix, kParamChorusWidth}) {
                 engine.setParamNormalized(id, kParamMetadata[id].defaultValue);
             }
-            page(4, "editor_space.png");
+            page(2, "editor_space.png");
             {
                 // The user's own cabinet: a short, coloured burst stands in for a measured one
                 std::vector<float> ir(4800);
@@ -160,22 +160,15 @@ int main(int argc, char** argv) {
                 }
                 std::string error;
                 engine.setCabinet(ImpulseResponse::fromSamples(ir, 48000.0, "Blue Combo SM57", error));
-                page(4, "editor_own_cabinet.png");
+                page(2, "editor_own_cabinet.png");
                 engine.setCabinet({});
             }
-            page(5, "editor_eq.png");
-            page(6, "editor_dynamics.png");
-            // Keys: a Clavinet with a few uneven keys
-            engine.setParamNormalized(kParamKeyboard, 1 / 3.0f);
-            engine.setParamNormalized(kParamClavPickups, 1.0f);
-            engine.setParamNormalized(kParamClavTone, 0.5f);
-            engine.setParamNormalized(kParamMute, 0.2f);
+            page(3, "editor_eq.png");
+            page(4, "editor_dynamics.png");
+            // Keys: a few uneven ones
             for (int n = 21; n <= 108; ++n) engine.getKeyVoicing().set(kKeyLevel, n, 0.35f * std::sin(n * 0.21f) + (n % 7 == 0 ? 0.2f : 0.0f));
             page(7, "editor_keys.png");
-            ed->mouseDown(tabX[0], 655, false, 41.0);
-            shoot(view, "editor_clavinet.png");
             engine.getKeyVoicing().resetAll();
-            for (uint32_t id : {kParamKeyboard, kParamClavPickups, kParamClavTone, kParamMute}) engine.setParamNormalized(id, 0.0f);
             // Play: just intonation loaded (the tuning arrow), a played-in instrument, a little spread
             engine.setParamNormalized(kParamCondition, 0.35f);
             engine.setParamNormalized(kParamStereoSpread, 0.4f);
@@ -201,9 +194,10 @@ int main(int argc, char** argv) {
 
         // 4. Dialogs
         engine.loadPreset(0, false);
-        ed->mouseDown(600, 751, false, 10.0); // preset name box
+        ed->mouseDown(420, 751, false, 10.0); // preset name box
         shoot(view, "dialog_presets.png");
-        ed->mouseDown(200, 198, false, 11.0); // "Save Preset..."
+        ed->keyAction(phs::gui::Key::Escape);
+        ed->mouseDown(685, 751, false, 11.0); // "Save"
         for (int i = 0; i < 16; ++i) ed->keyAction(phs::gui::Key::Backspace);
         for (char ch : std::string("Late Night Mk I")) ed->keyChar(static_cast<uint32_t>(ch));
         shoot(view, "dialog_save.png");
@@ -211,7 +205,7 @@ int main(int argc, char** argv) {
         ed->keyAction(phs::gui::Key::Escape);
         engine.setParamNormalized(phs::kParamTineBell, 0.7f);
         ed->rightMouseDown(80, 545);
-        shoot(view, nullptr, {{"menu_knob.png", 16, 404, 330, 230}});
+        shoot(view, nullptr, {{"menu_knob.png", 8, 330, 420, 310}});
         ed->keyAction(phs::gui::Key::Escape);
         ed->mouseDown(870, 741, false, 12.0);
         shoot(view, "dialog_about.png");

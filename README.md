@@ -1,6 +1,6 @@
 # electropiano
 
-**Physically modelled Rhodes and Wurlitzer electric pianos — built from stages you can swap.**
+**Physically modelled Rhodes, Wurlitzer, Clavinet, electric grand and Pianet — and hybrids you put together yourself.**
 
 [![Builds](https://github.com/mtyas/electropiano/actions/workflows/build.yml/badge.svg)](https://github.com/mtyas/electropiano/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/mtyas/electropiano?include_prereleases)](https://github.com/mtyas/electropiano/releases)
@@ -25,7 +25,7 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
 
 ## Highlights
 
-- **Two instruments, modelled properly**
+- **Six instruments in one row**: click one and the window shows only what that instrument has
   - **Fender Rhodes** (Mk I and Dyno voicings): a port-Hamiltonian hammer, tine and tone bar
     after Falaize & Hélie and [PyPHS](https://github.com/pyphs/pyphs), solved with an
     energy-conserving scheme, and their magnetic pickup law.
@@ -35,9 +35,9 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
     Clavinet's pickup and filter rockers and a mute; and the Rhodes through the years, Mk I, Mk II and Mk V.
 - **Every key voiced by itself** — level, tuning, decay and tone drawn across the keyboard, velocity
   calibration that learns what your keyboard sends, and key, damper and pedal noise with their own output.
-- **Swappable stages** — Resonator (tine / reed) → Pickup (magnetic / electrostatic) →
-  Amp (Suitcase / 200A circuit), mixed freely.
-- **100+ controls** across nine pages, with labels and read-outs that follow the stages you
+- **Hybrids** — a tine or a reed, on a magnetic or an electrostatic pickup, into the Suitcase amp or the
+  200A circuit, mixed freely; and either amp for every instrument.
+- **100+ controls** across nine pages, with labels and read-outs that follow the instrument you
   choose: hammer, tine/reed, pickup geometry, amp, envelope filter, phaser, chorus, tape echo, reverb.
 - **Knobs that show what happens** — rings for the modulation, pictures you can drag, values you can
   type, help for every control, and pitch and mod wheels beside the keyboard.
@@ -50,7 +50,7 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
   pressure and slide; CLAP note expressions.
 - **Modulation matrix** — two LFOs (five shapes, up to 400 Hz, tempo sync), six slots, nine
   sources, 39 targets, with live views of each LFO and of what every slot is doing.
-- **"Impossible instrument" macros** — tine material (steel → glass → carbon), up to four pickups,
+- **A lab for the impossible instrument** — tine material (steel → glass → carbon), up to four pickups,
   audio-rate gap FM, and a tine ⇄ reed **morph** inside a held note.
 - **A mastering section** — four-band parametric EQ with an interactive curve and live spectrum,
   a full compressor and output limiter, nine miked cabinets with mic position, distance and room or your own impulse response,
@@ -63,9 +63,9 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
   dragging each note, and MIDI Tuning Standard; saved with the project. Master tune, transpose,
   8 – 64 voices.
 - **Studio hall and plate reverbs** with pre-delay, a tri-chorus, keyboard stereo spread.
-- **39 factory presets**, including OpenWurli's calibrated 200A and cross-instrument hybrids.
+- **51 factory presets** in a browser with a group for each instrument, favourites, last used, search and random, including OpenWurli's calibrated 200A and cross-instrument hybrids.
 - **One resizable editor on every platform** (75 – 200 %), MIDI learn, undo/redo, A/B compare,
-  a searchable preset browser with favourites, a CPU meter and a playable keyboard.
+  a CPU meter and a playable keyboard.
 - **CLAP, VST3 and LV2** on macOS, Windows and Linux, plus **Audio Unit** and a **standalone app**
   on macOS. Notes and automation are sample-accurate in every format; an idle instance uses
   next to no CPU.
@@ -94,11 +94,11 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
 </tr>
 <tr>
 <td><img src="docs/images/editor_dynamics.png" alt="Compressor and limiter"></td>
-<td><img src="docs/images/editor_macros.png" alt="Macros"></td>
+<td><img src="docs/images/editor_lab.png" alt="Lab"></td>
 </tr>
 <tr>
 <td align="center">Compressor and limiter</td>
-<td align="center">Macros: material, pickups, gap FM, morph</td>
+<td align="center">Lab: material, pickups, gap FM, morph</td>
 </tr>
 <tr>
 <td><img src="docs/images/editor_fx.png" alt="FX page"></td>
@@ -121,14 +121,16 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
 <td><img src="docs/images/editor_clavinet.png" alt="Clavinet"></td>
 </tr>
 <tr>
-<td align="center">Keys: the other keyboards, touch, and a voicing for every key</td>
-<td align="center">The Clavinet on the Sound page</td>
+<td align="center">Keys: touch, action noise, and a voicing for every key</td>
+<td align="center">The Clavinet, with its pickups and rockers</td>
 </tr>
 </table>
 
-## The signal chain
+## The instruments
 
-![Signal chain](docs/images/section_signal_chain.png)
+![The six instruments](docs/images/section_instruments.png)
+
+The Rhodes and the Wurlitzer are built from stages, and a hybrid mixes them:
 
 | Stage | Options |
 |---|---|
@@ -136,7 +138,7 @@ amplifier**, or a **Wurlitzer reed on a Rhodes pickup**.
 | **Pickup** | **Magnetic** — Falaize & Hélie's flux law: the tine tip's horizontal and vertical offsets set bark and bell. **Electrostatic** — OpenWurli's field-solved reed-to-comb capacitance. |
 | **Amp** | **Suitcase** — Rhodes preamp saturation and stereo auto-pan. **200A Circuit** — the 200A's two-transistor preamp with the LDR vibrato inside its feedback loop, volume network and power amp. |
 
-The **Mk I / Dyno / 200A / Hybrid** buttons set all three stages at once. The
+The Clavinet, Electric Grand and Pianet bring strings, reeds and pickups of their own. The
 [manual](docs/MANUAL.md) explains every control.
 
 ## Install

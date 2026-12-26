@@ -58,10 +58,6 @@ constexpr int kKbNumKeys = 49;
 constexpr int kKbNumNaturals = 29;
 constexpr bool kIsBlackKey[12] = {false, true, false, true, false, false, true, false, true, false, true, false};
 
-// The preset browser's tabs; the eighth is the favourites
-constexpr PresetCategory kTabCategory[7] = {PresetCategory::All, PresetCategory::RhodesVintage, PresetCategory::Wurlitzer, PresetCategory::DynoMod80s,
-                                             PresetCategory::AmbientFX, PresetCategory::OtherKeyboards, PresetCategory::User};
-
 enum MenuAction { kMenuLearn, kMenuForget, kMenuReset, kMenuType, kMenuShowMatrix, kMenuUnmodulate, kMenuModulate = 100 };
 enum Icon { kIconNone, kIconUndo, kIconRedo, kIconInfo };
 
@@ -75,75 +71,125 @@ Editor::Editor(PhsSynthEngine* engine, EditorHost host) : engine_(engine), host_
 // =============================================================================
 // LAYOUT
 // Canvas 900 x 776, origin bottom-left. 16 px outer margin, 8 px panel gutters.
-//   header 726..776 | signal chain 678..718 | page bar 640..670 | resonator + pickup 404..634
+//   header 726..776 | instruments 676..720 | page bar 640..670 | the instrument and its pickups 404..634
 //   amp / filter / phaser 268..396 | chorus / echo / reverb / output 132..260 | keys 12..124
+// The first row has only what the chosen instrument has.
 // =============================================================================
+InstrumentKind Editor::instrument() const {
+    if (!engine_) return kKindRhodes;
+    float v[kNumParams];
+    for (uint32_t i : {kParamKeyboard, kParamResonator, kParamPickupType, kParamModelType}) v[i] = engine_->getParamNormalized(i);
+    const InstrumentKind kind = instrumentKind(v);
+    return mixing_ && mixingPreset_ == engine_->getCurrentPreset() && (kind == kKindRhodes || kind == kKindWurlitzer) ? kKindHybrid : kind;
+}
+
+void Editor::syncLayout() {
+    const Stages s = stages();
+    const int now = static_cast<int>(instrument()) * 4 + s.reed * 2 + s.electrostatic;
+    if (now == laidOutFor_) return;
+    laidOutFor_ = now;
+    draggedKnob_ = -1;
+    lastClickedKnob_ = -1;
+    if (page_ == kPageSound && typeCandidate_ < kNumParams) typeCandidate_ = kNumParams;
+    layout();
+}
+
 void Editor::layout() {
     knobs_.clear();
     panels_.clear();
+    choices_.clear();
     const float W = kEditorWidth, H = kEditorHeight;
     const float margin = 16.0f, gutter = 8.0f, contentW = W - 2.0f * margin;
 
     // 1. Header
     const float hy = H - 39.0f, hh = 28.0f;
-    modelSelector_ = {196.0f, hy, 272.0f, hh};
-    for (int i = 0; i < 4; ++i) modelButtons_[i] = {modelSelector_.x + i * 68.0f, hy, 68.0f, hh};
-    presetPrev_ = {482.0f, hy, 26.0f, hh};
-    presetBox_ = {508.0f, hy, 196.0f, hh};
-    presetNext_ = {704.0f, hy, 26.0f, hh};
-    undoBtn_ = {742.0f, hy, 28.0f, hh};
-    redoBtn_ = {772.0f, hy, 28.0f, hh};
-    midiBtn_ = {810.0f, hy, 42.0f, hh};
+    presetPrev_ = {190.0f, hy, 28.0f, hh};
+    presetBox_ = {218.0f, hy, 404.0f, hh};
+    presetNext_ = {622.0f, hy, 28.0f, hh};
+    saveBtn_ = {658.0f, hy, 54.0f, hh};
+    undoBtn_ = {726.0f, hy, 28.0f, hh};
+    redoBtn_ = {756.0f, hy, 28.0f, hh};
+    midiBtn_ = {798.0f, hy, 50.0f, hh};
     aboutBtn_ = {856.0f, hy, 28.0f, hh};
-    pageBarY_ = 640.0f; // between the signal chain and the instrument panels
+    pageBarY_ = 640.0f; // between the instruments and their panels
 
-    // 2. Signal chain: three two-way stage switches with arrows between
-    strip_ = {margin, H - 98.0f, contentW, 40.0f};
-    {
-        const float labelW = 78.0f, segW = 92.0f, arrowW = 34.0f;
-        const float groupW = labelW + 2.0f * segW;
-        float x = strip_.x + (contentW - (3.0f * groupW + 2.0f * arrowW)) * 0.5f;
-        for (int g = 0; g < 3; ++g) {
-            stageLabelX_[g] = x;
-            for (int k = 0; k < 2; ++k) stageRects_[g][k] = {x + labelW + k * segW, strip_.y + 7.0f, segW, 26.0f};
-            x += groupW + arrowW;
-        }
-    }
+    // 2. The instruments
+    const float tileW = (contentW - gutter * (kNumKinds - 1)) / kNumKinds;
+    for (int i = 0; i < kNumKinds; ++i) instrumentTiles_[i] = {margin + (tileW + gutter) * static_cast<float>(i), 676.0f, tileW, 44.0f};
 
-    // 3. Resonator + pickup panels: 7 equal columns split 4 | 3
+    // 3. The chosen instrument, and what picks it up
     auto cellHeight = [](float r) { return 32.0f + 2.0f * (r + kArcInset); };
     auto addKnob = [&](uint32_t pid, float cx, float y, float w, float h, float r, bool bipolar) {
         knobs_.push_back({pid, {cx - w * 0.5f, y, w, h}, r, bipolar});
     };
+    const InstrumentKind kind = instrument();
+    const Stages s = stages();
     const float pianoY = 404.0f, pianoH = 230.0f;
-    const float colW = (contentW - gutter) / 7.0f;
-    const Rect resonator{margin, pianoY, colW * 4.0f, pianoH};
-    const Rect pickup{resonator.maxX() + gutter, pianoY, colW * 3.0f, pianoH};
+    const Rect resonator{margin, pianoY, 496.0f, pianoH};
+    const Rect pickup{resonator.maxX() + gutter, pianoY, contentW - resonator.w - gutter, pianoH};
     panels_.push_back({resonator, PanelKind::Resonator});
     panels_.push_back({pickup, PanelKind::Pickup});
+    const float bigR = 23.0f, bigCellH = cellHeight(bigR);
+    const float row1Y = pianoY + pianoH - 30.0f - bigCellH, row2Y = row1Y - bigCellH - 6.0f;
+    auto place = [&](const Rect& in, std::vector<uint32_t> ids) {
+        const size_t perRow = ids.size() > 8 ? 5 : ids.size() > 6 ? 4 : 3;
+        const float cw = in.w / static_cast<float>(perRow);
+        for (size_t i = 0; i < ids.size(); ++i) {
+            const size_t row = i / perRow, inRow = std::min(perRow, ids.size() - row * perRow);
+            const float left = in.x + (in.w - cw * static_cast<float>(inRow)) * 0.5f;
+            addKnob(ids[i], left + cw * (static_cast<float>(i - row * perRow) + 0.5f), row == 0 ? row1Y : row2Y, std::min(111.0f, cw - 12.0f), bigCellH, bigR, false);
+        }
+    };
+    // Choices in a panel's header, from its right edge
+    float headX = resonator.maxX() - 12.0f;
+    const auto headChoice = [&](uint32_t id, const char* caption, float captionW, float each, std::vector<const char*> labels) {
+        const float w = each * static_cast<float>(labels.size());
+        const Rect r{headX - w, resonator.maxY() - 28.0f, w, 22.0f};
+        choices_.push_back({id, r, std::move(labels), caption, {r.x - captionW, r.y, captionW - 6.0f, r.h}});
+        headX = r.x - captionW - 8.0f;
+    };
+    const uint32_t hard = kParamHammerHardness, cushion = kParamHammerHysteresis, strike = kParamStrikePosition, decay = kParamTineDecay, bell = kParamTineBell,
+                   bar = kParamToneBarCoupling, thump = kParamKeyNoise, touch = kParamVelocityCurve;
+    switch (kind) {
+        case kKindClavinet: place(resonator, {hard, bell, decay, cushion, kParamMute, thump, touch}); break;
+        case kKindGrand: place(resonator, {hard, strike, bell, decay, bar, cushion, kParamMute, thump, touch}); break;
+        case kKindPianet: place(resonator, {bell, decay, cushion, kParamMute, thump, touch}); break;
+        case kKindHybrid:
+            if (s.reed) place(resonator, {hard, cushion, decay, bell, bar, thump, touch, kParamResMorph});
+            else place(resonator, {hard, cushion, strike, decay, bell, bar, thump, touch, kParamResMorph});
+            headChoice(kParamModelType, "VOICED AS", 72.0f, 46.0f, {"Mk I", "Dyno", "200A", "Mix"});
+            headChoice(kParamResonator, "", 0.0f, 48.0f, {"Tine", "Reed"});
+            break;
+        default:
+            if (s.reed) place(resonator, {hard, cushion, decay, bell, bar, thump, touch});
+            else place(resonator, {hard, cushion, strike, decay, bell, bar, thump, touch});
+            break;
+    }
+    if (kind == kKindRhodes) {
+        headX -= 70.0f; // the Dyno switch
+        headChoice(kParamEra, "YEARS", 48.0f, 48.0f, {"Mk I", "Mk II", "Mk V"});
+    }
 
-    const float bigR = 23.0f, bigCellH = cellHeight(bigR), cellW = colW - 12.0f;
-    const float row1Y = pianoY + pianoH - 30.0f - bigCellH;
-    const float row2Y = row1Y - bigCellH - 6.0f;
-    auto resCol = [&](int i) { return resonator.x + colW * (i + 0.5f); };
-    auto pickCol = [&](float i) { return pickup.x + colW * (i + 0.5f); };
-    addKnob(kParamHammerHardness, resCol(0), row1Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamHammerHysteresis, resCol(1), row1Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamStrikePosition, resCol(2), row1Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamTineDecay, resCol(3), row1Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamTineBell, resCol(0), row2Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamToneBarCoupling, resCol(1), row2Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamKeyNoise, resCol(2), row2Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamVelocityCurve, resCol(3), row2Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamPickupDistance, pickCol(0), row1Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamPickupSymmetry, pickCol(1), row1Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamPickupResonance, pickCol(2), row1Y, cellW, bigCellH, bigR, false);
-    addKnob(kParamBassBoost, pickCol(0.5f), row2Y, cellW, bigCellH, bigR, true);
-    addKnob(kParamTrebleBoost, pickCol(1.5f), row2Y, cellW, bigCellH, bigR, true);
+    noteView_ = {pickup.x + 14.0f, pickup.y + 12.0f, pickup.w - 28.0f, 82.0f};
+    if (kind == kKindClavinet) {
+        const Rect in{pickup.x + 14.0f, 0.0f, pickup.w - 28.0f, 24.0f};
+        choices_.push_back({kParamClavPickups, {in.x, pickup.maxY() - 72.0f, in.w, in.h}, {"Neck", "Bridge", "Both", "Out of Phase"}, "PICKUPS", {in.x, pickup.maxY() - 46.0f, in.w, 12.0f}});
+        choices_.push_back({kParamClavTone, {in.x, pickup.maxY() - 120.0f, in.w, in.h}, {"Open", "Brilliant", "Treble", "Medium", "Soft"}, "ROCKERS", {in.x, pickup.maxY() - 94.0f, in.w, 12.0f}});
+    } else if (kind == kKindGrand || kind == kKindPianet) {
+        noteView_.h = pianoH - 12.0f - 34.0f; // no pickup to set: the picture has the panel
+    } else {
+        const float cw = pickup.w / 3.0f;
+        const uint32_t ids[3] = {kParamPickupDistance, kParamPickupSymmetry, kParamPickupResonance};
+        for (int i = 0; i < 3; ++i) addKnob(ids[i], pickup.x + cw * (static_cast<float>(i) + 0.5f), row1Y, cw - 12.0f, bigCellH, bigR, false);
+        if (kind == kKindHybrid) {
+            const Rect r{pickup.maxX() - 12.0f - 172.0f, pickup.maxY() - 28.0f, 172.0f, 22.0f};
+            choices_.push_back({kParamPickupType, r, {"Magnetic", "Electrostatic"}, "", {}});
+        }
+    }
 
     // 4. Two effects rows, equal columns per row
     const float smallR = 19.0f, smallCellH = cellHeight(smallR), fxH = 128.0f;
-    auto buildRow = [&](float y, std::initializer_list<std::pair<PanelKind, std::vector<uint32_t>>> modules) {
+    auto buildRow = [&](float y, std::initializer_list<std::pair<Panel, std::vector<uint32_t>>> modules) {
         int cols = 0;
         for (const auto& m : modules) cols += static_cast<int>(m.second.size());
         const float cw = (contentW - gutter * (modules.size() - 1)) / cols;
@@ -151,22 +197,28 @@ void Editor::layout() {
         float x = margin;
         for (const auto& m : modules) {
             const Rect r{x, y, cw * m.second.size(), fxH};
-            panels_.push_back({r, m.first});
-            for (size_t i = 0; i < m.second.size(); ++i) addKnob(m.second[i], x + cw * (i + 0.5f), rowY, cw - 8.0f, smallCellH, smallR, false);
+            Panel panel = m.first;
+            panel.rect = r;
+            panels_.push_back(panel);
+            for (size_t i = 0; i < m.second.size(); ++i)
+                addKnob(m.second[i], x + cw * (i + 0.5f), rowY, cw - 8.0f, smallCellH, smallR, m.second[i] == kParamBassBoost || m.second[i] == kParamTrebleBoost);
             x += r.w + gutter;
         }
     };
+    const auto module = [](PanelKind k, int page) { Panel p{}; p.kind = k; p.page = page; return p; };
     buildRow(268.0f, {
-        {PanelKind::Amp, {kParamPreampDrive, kParamTremoloDepth, kParamTremoloRate, kParamCabinet}},
-        {PanelKind::EnvFilter, {kParamWahAmount, kParamWahSens}},
-        {PanelKind::Phaser, {kParamPhaserMix, kParamPhaserRate}},
+        {module(PanelKind::Amp, 0), {kParamPreampDrive, kParamBassBoost, kParamTrebleBoost, kParamCabinet, kParamTremoloDepth, kParamTremoloRate}},
+        {module(PanelKind::EnvFilter, kPageFx), {kParamWahAmount, kParamWahSens}},
+        {module(PanelKind::Phaser, kPageFx), {kParamPhaserMix, kParamPhaserRate}},
     });
     buildRow(132.0f, {
-        {PanelKind::Chorus, {kParamChorusMix}},
-        {PanelKind::Echo, {kParamDelayMix, kParamDelayTime, kParamDelayFeedback}},
-        {PanelKind::Reverb, {kParamReverbMix, kParamReverbDecay}},
-        {PanelKind::Output, {kParamMasterVolume}},
+        {module(PanelKind::Chorus, kPageFx), {kParamChorusMix}},
+        {module(PanelKind::Echo, kPageSpace), {kParamDelayMix, kParamDelayTime, kParamDelayFeedback}},
+        {module(PanelKind::Reverb, kPageSpace), {kParamReverbMix, kParamReverbDecay}},
+        {module(PanelKind::Output, 0), {kParamMasterVolume}},
     });
+    for (const auto& p : panels_)
+        if (p.kind == PanelKind::Amp) choices_.push_back({kParamAmpType, {p.rect.x + 62.0f, p.rect.maxY() - 28.0f, 176.0f, 22.0f}, {"Suitcase", "200A Circuit"}, "", {}});
 
     // 5. Performance strip
     performance_ = {margin, 12.0f, contentW, 112.0f};
@@ -188,7 +240,8 @@ void Editor::layout() {
         uint32_t id = kNumParams;
         const char* label = nullptr;
         switch (p.kind) {
-            case PanelKind::Amp: id = kParamTremOn; label = "TREM"; break;
+            case PanelKind::Resonator: if (kind == kKindRhodes) { id = kParamModelType; label = "DYNO"; } break;
+            case PanelKind::Amp: id = kParamTremOn; label = "TREMOLO"; break;
             case PanelKind::EnvFilter: id = kParamWahOn; break;
             case PanelKind::Phaser: id = kParamPhaserOn; break;
             case PanelKind::Chorus: id = kParamChorusOn; break;
@@ -198,7 +251,7 @@ void Editor::layout() {
         }
         if (id == kNumParams) continue;
         // A narrow panel (Chorus) gets the switch's light alone, clear of its title
-        const float w = label ? 60.0f : (p.rect.w < 180.0f ? 24.0f : 44.0f);
+        const float w = p.kind == PanelKind::Amp ? 74.0f : label ? 58.0f : (p.rect.w < 150.0f ? 24.0f : 44.0f);
         panelToggles_.push_back({id, {p.rect.maxX() - 12.0f - w, p.rect.maxY() - 25.0f, w, 18.0f}, label});
     }
 }
@@ -228,13 +281,13 @@ void Editor::sendMidi(uint8_t status, uint8_t d1, uint8_t d2) {
 
 const char* Editor::panelTitle(PanelKind kind, const Stages& c) const {
     if (c.keyboard != kInstStages && kind == PanelKind::Resonator) {
-        return c.keyboard == kInstClavinet ? "CLAVINET: STRINGS & TANGENTS" : c.keyboard == kInstGrand ? "ELECTRIC GRAND: STRINGS & HAMMERS" : "PIANET: REEDS & STICKY PADS";
+        return c.keyboard == kInstClavinet ? "STRINGS & RUBBER TANGENTS" : c.keyboard == kInstGrand ? "STRINGS & LEATHER HAMMERS" : "REEDS & STICKY PADS";
     }
-    if (c.keyboard != kInstStages && kind == PanelKind::Pickup) return "TONE";
+    if (c.keyboard != kInstStages && kind == PanelKind::Pickup) return c.keyboard == kInstClavinet ? "PICKUPS & ROCKERS" : "ONE NOTE";
     switch (kind) {
-        case PanelKind::Resonator: return c.reed ? "REED & HAMMER" : "TINE & HAMMER";
-        case PanelKind::Pickup: return c.electrostatic ? "ELECTROSTATIC PICKUP & TONE" : "MAGNETIC PICKUP & TONE";
-        case PanelKind::Amp: return c.amp200A ? "200A AMP" : "SUITCASE AMP";
+        case PanelKind::Resonator: return instrument() == kKindHybrid ? "RESONATOR" : c.reed ? "REEDS & HAMMERS" : "TINES & HAMMERS";
+        case PanelKind::Pickup: return instrument() == kKindHybrid ? "PICKUP" : c.electrostatic ? "ELECTROSTATIC PICKUP" : "MAGNETIC PICKUP";
+        case PanelKind::Amp: return "AMP";
         case PanelKind::EnvFilter: return "ENV FILTER";
         case PanelKind::Phaser: return "PHASER";
         case PanelKind::Chorus: return "CHORUS";
@@ -248,13 +301,15 @@ const char* Editor::panelTitle(PanelKind kind, const Stages& c) const {
 bool Editor::knobInactive(uint32_t id, const Stages& s) const {
     if (s.keyboard != kInstStages) {
         switch (id) {
-            case kParamPickupDistance: case kParamPickupSymmetry: case kParamPickupResonance: return true;
+            case kParamPickupDistance: case kParamPickupSymmetry: case kParamPickupResonance:
+            case kParamPickupCount: case kParamPickupSpread: case kParamGapFmDepth: case kParamGapFmRatio: case kParamGapFmExact: case kParamResMorph: return true;
             case kParamStrikePosition: case kParamToneBarCoupling: if (s.keyboard != kInstGrand) return true; break;
             case kParamHammerHardness: if (s.keyboard == kInstPianet) return true; break;
             default: break;
         }
-    } else if (s.reed && id == kParamStrikePosition) {
-        return true;
+    } else {
+        if (id == kParamMute || (s.reed && id == kParamStrikePosition)) return true;
+        if (s.electrostatic && (id == kParamPickupCount || id == kParamPickupSpread)) return true; // they are magnets
     }
     if (s.keyboard != kInstStages && id == kParamEra) return true;
     // A tempo-synced LFO follows the host, so its free rate knob is parked
@@ -268,8 +323,10 @@ const char* Editor::knobLabel(uint32_t id, const Stages& c) const {
         if (id == kParamHammerHysteresis) return "Damper";
         if (id == kParamTineBell) return "Brightness";
         if (id == kParamToneBarCoupling) return "Detune";
+        if (id == kParamKeyNoise) return c.keyboard == kInstClavinet ? "Clack" : "Thump";
     }
     switch (id) {
+        case kParamVelocityCurve: return "Touch";
         case kParamPedalAmount: return engine_ && stepIndex(engine_->getParamNormalized(kParamPedalType), 3) == kPedalWah ? "Position" : "Drive";
         case kParamPedalTone: return engine_ && stepIndex(engine_->getParamNormalized(kParamPedalType), 3) == kPedalWah ? "Resonance" : "Tone";
         case kParamPedalLevel: return "Level";
@@ -427,6 +484,7 @@ void Editor::draw(Canvas& c, const Rect& area) {
         forceRedraw_ = false;
     }
     drawArea_ = area;
+    syncLayout();
     // What every parameter is after the Easy knobs, for the knobs to show
     easyShifted_ = false;
     if (engine_) {
@@ -440,7 +498,7 @@ void Editor::draw(Canvas& c, const Rect& area) {
     c.save();
     c.fillRoundRectGradient({0, 0, static_cast<float>(kEditorWidth), static_cast<float>(kEditorHeight)}, 0.0f, kBgTop, kBgBottom);
     drawHeader(c);
-    drawStageStrip(c);
+    drawInstruments(c);
     drawPageBar(c);
     if (page_ == 0) {
         pads_.clear();
@@ -490,32 +548,14 @@ void Editor::drawHeader(Canvas& c) {
     c.fillRect({0, top - 50.0f, static_cast<float>(kEditorWidth), 50.0f}, kHeaderBg);
     c.fillRect({0, top - 50.0f, static_cast<float>(kEditorWidth), 1.0f}, kHairline);
 
-    const int keyboard = stages().keyboard;
-    const int currentModel = keyboard != kInstStages ? -2 : engine_ ? stepIndex(engine_->getParamNormalized(kParamModelType), 3) : 0;
     c.drawText("electropiano", 16.0f, top - 31.0f, kBrand, kTextPrimary);
     const float brandW = c.textWidth("electropiano", kBrand);
     c.drawText("by mtyas", 16.0f + brandW + 6.0f, top - 27.0f, kBrandBy, kAccent);
-    char modelBuf[48];
-    if (keyboard != kInstStages) formatParamDisplay(kParamKeyboard, static_cast<float>(keyboard) / 3.0f, modelBuf, sizeof(modelBuf));
-    else formatParamDisplay(kParamModelType, static_cast<float>(currentModel) / 3.0f, modelBuf, sizeof(modelBuf));
-    std::string modelName = modelBuf;
+    float now[kNumParams];
+    for (uint32_t i = 0; i < kNumParams; ++i) now[i] = norm(i);
+    std::string modelName = instrument() == kKindHybrid ? "Hybrid" : instrumentName(now);
     for (auto& ch : modelName) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     c.drawText(modelName, 16.0f, top - 43.0f, kModelName, kTextMuted);
-
-    // Instrument selector (sets all three stages)
-    c.fillRoundRect(modelSelector_, 6.0f, kInsetBg);
-    c.strokeRoundRect(modelSelector_, 6.0f, kPanelBorder, 1.0f);
-    const char* modelNames[4] = {"Mk I", "Dyno", "200A", "Hybrid"};
-    for (int i = 0; i < 4; ++i) {
-        const Rect& r = modelButtons_[i];
-        const bool active = i == currentModel;
-        if (active) {
-            c.fillRoundRect(r.inset(3.0f, 3.0f), 4.0f, kAccent);
-        } else if (i > 0 && i != currentModel + 1) {
-            c.fillRect({r.x, r.y + 8.0f, 1.0f, r.h - 16.0f}, kPanelBorder);
-        }
-        drawCentered(c, modelNames[i], r, active ? kSegmentOn : kSegment, active ? kHeaderBg : kTextMuted);
-    }
 
     // Preset stepper: [<][ name v ][>]
     const Rect stepper{presetPrev_.x, presetPrev_.y, presetNext_.maxX() - presetPrev_.x, presetPrev_.h};
@@ -530,7 +570,7 @@ void Editor::drawHeader(Canvas& c) {
     chevron(presetPrev_.midX() - 2.0f, presetPrev_.midY(), -3.5f, 4.0f);
     chevron(presetNext_.midX() + 2.0f, presetNext_.midY(), 3.5f, 4.0f);
 
-    std::string presetName = "Init";
+    std::string presetName = "No preset";
     if (engine_) {
         if (const auto* p = engine_->getPresetManager().getPreset(engine_->getCurrentPreset())) presetName = p->name;
     }
@@ -543,50 +583,217 @@ void Editor::drawHeader(Canvas& c) {
     const bool canUndo = engine_ && engine_->canUndo();
     const bool canRedo = engine_ && engine_->canRedo();
     const bool learning = engine_ && engine_->getLearningParamId() >= 0;
+    headerButton(c, saveBtn_, kIconNone, "SAVE", true, saveOpen_ && !renaming_);
     headerButton(c, undoBtn_, kIconUndo, "UNDO", canUndo, false);
     headerButton(c, redoBtn_, kIconRedo, "REDO", canRedo, false);
     headerButton(c, midiBtn_, kIconNone, learning ? "LEARN" : "MIDI", true, learning);
     headerButton(c, aboutBtn_, kIconInfo, "?", true, aboutOpen_);
 }
 
-void Editor::drawStageStrip(Canvas& c) {
-    c.fillRoundRect(strip_, 8.0f, kPanelBg);
-    c.strokeRoundRect(strip_, 8.0f, kPanelBorder, 1.0f);
-    const Stages s = stages();
-    const char* titles[3] = {"RESONATOR", "PICKUP", "AMP"};
-    const char* options[3][2] = {{"Rhodes Tine", "Wurli Reed"}, {"Magnetic", "Electrostatic"}, {"Suitcase", "200A Circuit"}};
-    const bool selected[3] = {s.reed, s.electrostatic, s.amp200A};
-    for (int g = 0; g < 3; ++g) {
-        const Rect r0 = stageRects_[g][0], r1 = stageRects_[g][1];
-        c.drawText(titles[g], stageLabelX_[g], r0.midY() - 6.0f, kPanelTitle, kTextMuted);
-        const Rect both{r0.x, r0.y, r1.maxX() - r0.x, r0.h};
-        c.fillRoundRect(both, 6.0f, kInsetBg);
-        c.strokeRoundRect(both, 6.0f, kPanelBorder, 1.0f);
-        for (int k = 0; k < 2; ++k) {
-            // The other keyboards bring their own strings and pickups
-            const bool on = (k == 1) == selected[g] && (g == 2 || s.keyboard == kInstStages);
-            if (on) c.fillRoundRect(stageRects_[g][k].inset(3.0f, 3.0f), 4.0f, kAccent);
-            drawCentered(c, options[g][k], stageRects_[g][k], on ? kStripOptionOn : kStripOption, on ? kHeaderBg : kTextMuted);
+// =============================================================================
+// INSTRUMENTS
+// =============================================================================
+void Editor::chooseInstrument(InstrumentKind kind) {
+    if (kind == instrument()) return;
+    if (engine_) engine_->pushUndoState("Instrument");
+    mixing_ = kind == kKindHybrid;
+    mixingPreset_ = engine_ ? engine_->getCurrentPreset() : -1;
+    const int keyboard = kind == kKindClavinet ? kInstClavinet : kind == kKindGrand ? kInstGrand : kind == kKindPianet ? kInstPianet : kInstStages;
+    const bool reed = kind == kKindWurlitzer, comb = kind == kKindWurlitzer || kind == kKindHybrid;
+    // Each instrument comes with its own pickup and amplifier; every knob and effect stays as it is
+    setParam(kParamKeyboard, static_cast<float>(keyboard) / 3.0f);
+    setParam(kParamModelType, kind == kKindWurlitzer ? 2.0f / 3.0f : kind == kKindHybrid ? 1.0f : 0.0f);
+    setParam(kParamResonator, reed ? 1.0f : 0.0f);
+    setParam(kParamPickupType, comb ? 1.0f : 0.0f);
+    setParam(kParamAmpType, comb ? 1.0f : 0.0f);
+    forceRedraw_ = true;
+}
+
+void Editor::drawInstruments(Canvas& c) {
+    static const char* what[kNumKinds] = {"Tines", "Reeds", "Struck strings", "Hammered strings", "Plucked reeds", "Mix their parts"};
+    const InstrumentKind now = instrument();
+    for (int i = 0; i < kNumKinds; ++i) {
+        const Rect& r = instrumentTiles_[i];
+        if (!overlaps(r, drawArea_)) continue;
+        const bool on = i == now, over = r.contains(mouseX_, mouseY_);
+        if (on) c.fillRoundRect(r, 8.0f, kAccent);
+        else c.fillRoundRectGradient(r, 8.0f, kPanelTop, kPanelBg);
+        c.strokeRoundRect(r, 8.0f, on ? kAccent : over ? kTextDim : kPanelBorder, 1.0f);
+        const Color ink = on ? kHeaderBg : kTextPrimary;
+        drawInstrumentIcon(c, static_cast<InstrumentKind>(i), {r.x + 9.0f, r.y + 10.0f, 24.0f, 24.0f}, on ? kHeaderBg : kTextMuted);
+        c.drawText(kKindNames[i], r.x + 40.0f, r.y + 22.0f, kSegmentOn, ink);
+        c.drawText(what[i], r.x + 40.0f, r.y + 8.5f, kLinkSub, on ? kHeaderBg.withAlpha(0.8f) : kTextDim);
+    }
+}
+
+void Editor::drawInstrumentIcon(Canvas& c, InstrumentKind kind, const Rect& r, Color col) const {
+    const float x = r.x, y = r.y, w = r.w, h = r.h;
+    const auto line = [&](float x0, float y0, float x1, float y1, float t) { c.strokeLine(x + x0 * w, y + y0 * h, x + x1 * w, y + y1 * h, col, t); };
+    switch (kind) {
+        case kKindRhodes: // tine under its tone bar, and the pickup in front of it
+            line(0.05f, 0.72f, 0.72f, 0.72f, 3.0f);
+            line(0.05f, 0.72f, 0.05f, 0.34f, 1.6f);
+            line(0.05f, 0.34f, 0.72f, 0.34f, 1.4f);
+            c.strokeRoundRect({x + 0.80f * w, y + 0.20f * h, 0.18f * w, 0.28f * h}, 2.0f, col, 1.4f);
+            break;
+        case kKindWurlitzer: // a reed, wide at the clamp, between the teeth of the comb
+            line(0.04f, 0.64f, 0.70f, 0.57f, 1.5f);
+            line(0.04f, 0.36f, 0.70f, 0.43f, 1.5f);
+            line(0.04f, 0.64f, 0.04f, 0.36f, 1.5f);
+            c.fillCircle(x + 0.72f * w, y + 0.50f * h, 2.6f, col);
+            line(0.62f, 0.85f, 0.98f, 0.85f, 1.5f);
+            line(0.62f, 0.15f, 0.98f, 0.15f, 1.5f);
+            line(0.98f, 0.85f, 0.98f, 0.15f, 1.5f);
+            break;
+        case kKindClavinet: // strings, with the tangent coming up from below
+            for (float at : {0.86f, 0.68f, 0.50f}) line(0.02f, at, 0.98f, at, 1.2f);
+            line(0.34f, 0.44f, 0.34f, 0.08f, 3.0f);
+            line(0.34f, 0.08f, 0.70f, 0.08f, 1.5f);
+            break;
+        case kKindGrand: // hammer on a string
+            line(0.02f, 0.88f, 0.98f, 0.88f, 1.4f);
+            c.fillRoundRect({x + 0.52f * w, y + 0.50f * h, 0.28f * w, 0.28f * h}, 2.5f, col);
+            line(0.66f, 0.50f, 0.66f, 0.18f, 1.8f);
+            line(0.66f, 0.18f, 0.06f, 0.18f, 1.8f);
+            break;
+        case kKindPianet: // a pad on a reed
+            line(0.02f, 0.40f, 0.94f, 0.40f, 2.0f);
+            line(0.02f, 0.62f, 0.02f, 0.18f, 1.6f);
+            c.strokeCircle(x + 0.62f * w, y + 0.62f * h, 4.4f, col, 1.4f);
+            line(0.62f, 0.82f, 0.62f, 0.98f, 1.4f);
+            break;
+        default:
+            c.strokeCircle(x + 0.36f * w, y + 0.5f * h, 7.6f, col, 1.4f);
+            c.strokeCircle(x + 0.64f * w, y + 0.5f * h, 7.6f, col, 1.4f);
+            break;
+    }
+}
+
+void Editor::drawChoice(Canvas& c, const Choice& ch) {
+    const bool armed = engine_ && engine_->getLearningParamId() == static_cast<int32_t>(ch.param);
+    if (*ch.caption) {
+        const bool beside = ch.captionRect.y == ch.rect.y;
+        c.drawText(ch.caption, beside ? ch.captionRect.maxX() - c.textWidth(ch.caption, kPanelTitle) : ch.captionRect.x,
+                   beside ? ch.rect.midY() - 5.5f : ch.captionRect.y, kPanelTitle, kTextDim);
+    }
+    c.fillRoundRect(ch.rect, 5.0f, kInsetBg);
+    c.strokeRoundRect(ch.rect, 5.0f, armed ? kLearn : kPanelBorder, 1.0f);
+    const int n = static_cast<int>(ch.labels.size()), now = stepIndex(norm(ch.param), n - 1);
+    const float w = ch.rect.w / static_cast<float>(n);
+    for (int i = 0; i < n; ++i) {
+        const Rect r{ch.rect.x + w * static_cast<float>(i), ch.rect.y, w, ch.rect.h};
+        if (i == now) c.fillRoundRect(r.inset(2.0f, 2.0f), 4.0f, armed ? kLearn : kAccent);
+        drawCentered(c, ch.labels[static_cast<size_t>(i)], r, i == now ? kStripOptionOn : kStripOption, i == now ? kHeaderBg : r.contains(mouseX_, mouseY_) ? kTextPrimary : kTextMuted);
+    }
+}
+
+bool Editor::mouseDownChoice(float x, float y) {
+    for (const auto& ch : choices_) {
+        if (!ch.rect.contains(x, y)) continue;
+        if (engine_ && engine_->getLearningParamId() >= 0) { engine_->startMidiLearn(ch.param); return true; }
+        const int n = static_cast<int>(ch.labels.size());
+        const int i = std::clamp(static_cast<int>((x - ch.rect.x) * static_cast<float>(n) / ch.rect.w), 0, n - 1);
+        if (instrument() == kKindHybrid) { mixing_ = true; mixingPreset_ = engine_ ? engine_->getCurrentPreset() : -1; }
+        if (i == stepIndex(norm(ch.param), n - 1)) return true;
+        if (engine_) engine_->pushUndoState(kParamMetadata[ch.param].name);
+        setParam(ch.param, static_cast<float>(i) / static_cast<float>(n - 1));
+        return true;
+    }
+    return false;
+}
+
+// Middle C of the instrument as it is set, before pedals and amplifier: a few swings of it, and its overtones
+void Editor::drawNote(Canvas& c) {
+    constexpr int kFft = 4096;
+    constexpr float kFs = 48000.0f, kFrom = 180.0f, kTo = 12000.0f;
+    static constexpr uint32_t shapes[] = {
+        kParamModelType, kParamHammerHardness, kParamHammerHysteresis, kParamStrikePosition, kParamTineDecay, kParamTineBell, kParamToneBarCoupling,
+        kParamPickupDistance, kParamPickupSymmetry, kParamPickupResonance, kParamResonator, kParamPickupType, kParamMaterial, kParamPickupCount,
+        kParamPickupSpread, kParamGapFmDepth, kParamGapFmRatio, kParamGapFmExact, kParamResMorph, kParamKeyboard, kParamEra, kParamClavPickups,
+        kParamClavTone, kParamMute, kParamVelocityCurve};
+    bool changed = !noteVoice_;
+    if (!noteVoice_) {
+        noteVoice_ = std::make_unique<PhsVoice>();
+        for (uint32_t i = 0; i < kNumParams; ++i) noteParams_[i] = kParamMetadata[i].defaultValue;
+        noteParams_[kParamCondition] = noteParams_[kParamKeyNoise] = 0.0f;
+    }
+    for (uint32_t id : shapes) {
+        const float v = norm(id);
+        changed = changed || std::fabs(v - noteParams_[id]) > 0.002f;
+        if (changed) noteParams_[id] = v;
+    }
+    if (changed) {
+        for (uint32_t id : shapes) noteParams_[id] = norm(id);
+        noteVoice_->prepare(kFs);
+        noteVoice_->noteOn(60, 0.75f, noteParams_.data());
+        noteWave_.assign(kFft, 0.0f);
+        for (int i = 0; i < 1200; ++i) noteVoice_->processSample(noteParams_.data()); // past the blow itself
+        for (auto& v : noteWave_) v = noteVoice_->processSample(noteParams_.data());
+        float spec[256];
+        computeSpectrumDb(noteWave_.data(), 0, kFft, kFs, spec, 256);
+        float top = -200.0f;
+        for (float v : spec) top = std::max(top, v);
+        for (int i = 0; i < kNotePts; ++i) {
+            // spec runs over three decades from 20 Hz
+            const float f = kFrom * std::pow(kTo / kFrom, (static_cast<float>(i) + 0.5f) / kNotePts), at = std::log10(f / 20.0f) / 3.0f * 256.0f - 0.5f;
+            const int k = std::clamp(static_cast<int>(at), 0, 254);
+            noteSpec_[i] = std::max(spec[k], spec[k + 1]) - top;
         }
-        if (g < 2) {
-            const float ax = r1.maxX() + 10.0f, ay = r1.midY();
-            c.strokeLine(ax, ay, ax + 14.0f, ay, kTextDim, 1.5f);
-            c.strokeLine(ax + 9.0f, ay + 4.0f, ax + 14.0f, ay, kTextDim, 1.5f);
-            c.strokeLine(ax + 14.0f, ay, ax + 9.0f, ay - 4.0f, kTextDim, 1.5f);
-        }
+    }
+
+    const Rect& v = noteView_;
+    c.fillRoundRect(v, 6.0f, kInsetBg);
+    c.strokeRoundRect(v, 6.0f, kPanelBorder, 1.0f);
+    const float split = std::round(v.x + v.w * 0.36f);
+    c.fillRect({split, v.y + 6.0f, 1.0f, v.h - 12.0f}, kHairline);
+    const Rect wave{v.x + 8.0f, v.y + 17.0f, split - v.x - 16.0f, v.h - 24.0f}, spec{split + 9.0f, v.y + 17.0f, v.maxX() - split - 17.0f, v.h - 24.0f};
+    c.drawText("MIDDLE C", wave.x, v.y + 4.0f, kWheelLabel, kTextDim);
+    c.drawText("ITS OVERTONES", spec.x, v.y + 4.0f, kWheelLabel, kTextDim);
+
+    // The wave starts where it rises through zero, so that it stands still while a knob turns
+    float peak = 1e-6f;
+    for (float s : noteWave_) peak = std::max(peak, std::fabs(s));
+    int from = 0;
+    while (from < 1000 && !(noteWave_[static_cast<size_t>(from)] <= 0.0f && noteWave_[static_cast<size_t>(from) + 1] > 0.0f)) ++from;
+    const int length = 560, points = static_cast<int>(wave.w);
+    float px = 0.0f, py = 0.0f;
+    c.fillRect({wave.x, wave.midY() - 0.5f, wave.w, 1.0f}, kHairline);
+    for (int i = 0; i <= points; ++i) {
+        const float at = static_cast<float>(from) + static_cast<float>(length * i) / static_cast<float>(points);
+        const size_t k = static_cast<size_t>(at);
+        const float s = noteWave_[k] + (at - static_cast<float>(k)) * (noteWave_[k + 1] - noteWave_[k]);
+        const float nx = wave.x + static_cast<float>(i), ny = wave.midY() + s / peak * wave.h * 0.48f;
+        if (i > 0) c.strokeLine(px, py, nx, ny, kAccent, 1.4f);
+        px = nx;
+        py = ny;
+    }
+    const float bw = spec.w / kNotePts;
+    for (int i = 0; i < kNotePts; ++i) {
+        const float h = std::clamp((noteSpec_[i] + 66.0f) / 66.0f, 0.0f, 1.0f) * spec.h;
+        if (h > 0.5f) c.fillRect({spec.x + bw * static_cast<float>(i), spec.y, bw * 0.72f, h}, kAccent.withAlpha(0.35f + 0.65f * h / spec.h));
     }
 }
 
 void Editor::drawPanels(Canvas& c) {
     const Stages s = stages();
-    for (const auto& p : panels_) {
+    for (auto& p : panels_) {
         if (!overlaps(p.rect, drawArea_)) continue;
         c.fillRoundRectGradient(p.rect, 8.0f, kPanelTop, kPanelBg);
         c.strokeRoundRect(p.rect, 8.0f, kPanelBorder, 1.0f);
         const float ty = p.rect.maxY() - 22.0f;
         c.fillRect({p.rect.x + 12.0f, ty + 3.0f, 2.0f, 9.0f}, kAccent);
         c.drawText(panelTitle(p.kind, s), p.rect.x + 20.0f, ty + 0.5f, kPanelTitle, kTextMuted);
+        const float tw = c.textWidth(panelTitle(p.kind, s), kPanelTitle);
+        if (p.page != 0) { // a click on the title opens the page with the rest of this effect
+            p.title = {p.rect.x + 8.0f, ty - 4.0f, tw + 30.0f, 22.0f};
+            const float ax = p.rect.x + 20.0f + tw + 9.0f, ay = ty + 7.0f;
+            const Color ac = p.title.contains(mouseX_, mouseY_) ? kAccent : kTextDim;
+            c.strokeLine(ax - 3.0f, ay + 3.0f, ax, ay, ac, 1.3f);
+            c.strokeLine(ax, ay, ax - 3.0f, ay - 3.0f, ac, 1.3f);
+        }
     }
+    for (const auto& ch : choices_) if (overlaps(ch.rect.inset(-80.0f, -20.0f), drawArea_)) drawChoice(c, ch);
+    if (overlaps(noteView_, drawArea_)) drawNote(c);
     for (const auto& t : panelToggles_) if (overlaps(t.rect, drawArea_)) drawToggle(c, t.rect, t.paramId, t.label);
 }
 
@@ -781,32 +988,96 @@ void Editor::modalButton(Canvas& c, const Rect& r, const char* label, bool prima
     c.restore();
 }
 
-std::vector<int> Editor::visiblePresets() const {
+const char* Editor::groupName(int group) {
+    static const char* names[kGroupKinds] = {"All presets", "Favourites", "Last used", "Your own"};
+    return group < kGroupKinds ? names[group] : kKindNames[group - kGroupKinds];
+}
+
+std::vector<int> Editor::presetsIn(int group) const {
     std::vector<int> out;
     if (!engine_) return out;
-    const auto& presets = engine_->getPresetManager().getPresets();
-    auto lower = [](std::string t) {
-        for (auto& ch : t) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        return t;
-    };
-    const std::string needle = lower(search_);
+    const auto& manager = engine_->getPresetManager();
+    if (group == kGroupRecent) return manager.getRecent();
+    const auto& presets = manager.getPresets();
     for (size_t i = 0; i < presets.size(); ++i) {
         const auto& p = presets[i];
-        if (favoritesOnly_ ? !p.isFavorite : !(category_ == PresetCategory::All || p.category == category_)) continue;
-        if (!needle.empty() && lower(p.name + " " + p.description + " " + p.author).find(needle) == std::string::npos) continue;
-        out.push_back(static_cast<int>(i));
+        const bool in = group == kGroupAll || (group == kGroupFavourites && p.isFavorite) || (group == kGroupOwn && p.isUserPreset) ||
+                        (group >= kGroupKinds && instrumentKind(p.values.data()) == group - kGroupKinds);
+        if (in) out.push_back(static_cast<int>(i));
     }
     return out;
 }
 
-Rect Editor::presetListRect() const { return {browserRect_.x + 20.0f, browserRect_.y + 92.0f, browserRect_.w - 40.0f, 254.0f}; }
+std::vector<int> Editor::visiblePresets() const {
+    std::vector<int> out = presetsIn(group_);
+    if (search_.empty()) return out;
+    const auto& presets = engine_->getPresetManager().getPresets();
+    const std::string needle = PhsPresetManager::lower(search_);
+    out.erase(std::remove_if(out.begin(), out.end(), [&](int i) {
+        const auto& p = presets[static_cast<size_t>(i)];
+        return PhsPresetManager::lower(p.name + " " + p.description + " " + p.author + " " + instrumentName(p.values.data())).find(needle) == std::string::npos;
+    }), out.end());
+    return out;
+}
+
+void Editor::loadPresetAt(int index) {
+    if (!engine_ || !engine_->getPresetManager().getPreset(index)) return;
+    mixing_ = false;
+    engine_->loadPreset(index);
+    if (group_ != kGroupRecent) engine_->getPresetManager().noteUsed(index); // going through that list leaves its order alone
+    for (uint32_t i = 0; i < kNumParams; ++i) if (host_.paramChanged) host_.paramChanged(i, engine_->getParamNormalized(i));
+    selectedPreset_ = index;
+    forceRedraw_ = true;
+}
+
+// The arrows and Random stay in the group chosen in the browser
+void Editor::stepPreset(int direction) {
+    if (!engine_) return;
+    auto items = browserOpen_ ? visiblePresets() : presetsIn(group_);
+    if (items.empty() && !browserOpen_) items = presetsIn(kGroupAll);
+    if (items.empty()) return;
+    const int count = static_cast<int>(items.size());
+    const auto at = std::find(items.begin(), items.end(), engine_->getCurrentPreset());
+    const int next = at == items.end() ? (direction > 0 ? 0 : count - 1) : (static_cast<int>(at - items.begin()) + direction + count) % count;
+    loadPresetAt(items[static_cast<size_t>(next)]);
+    if (browserOpen_) showSelectedPreset();
+}
+
+void Editor::randomPreset() {
+    if (!engine_) return;
+    auto items = visiblePresets();
+    if (items.size() > 1) items.erase(std::remove(items.begin(), items.end(), engine_->getCurrentPreset()), items.end());
+    if (items.empty()) return;
+    static uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u;
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    loadPresetAt(items[seed % items.size()]);
+    showSelectedPreset();
+}
+
+void Editor::showSelectedPreset() {
+    const auto items = visiblePresets();
+    const auto at = std::find(items.begin(), items.end(), selectedPreset_);
+    if (at == items.end()) { listScroll_ = 0; return; }
+    const int row = static_cast<int>(at - items.begin()), rows = static_cast<int>((presetListRect().h - 8.0f) / 24.0f);
+    if (row < listScroll_) listScroll_ = row;
+    if (row >= listScroll_ + rows) listScroll_ = row - rows + 1;
+}
+
+Rect Editor::presetListRect() const {
+    const float w = 700.0f, h = 520.0f, x = std::round((kEditorWidth - w) * 0.5f), y = std::round((kEditorHeight - h) * 0.5f);
+    return {x + 188.0f, y + 102.0f, w - 208.0f, h - 102.0f - 62.0f};
+}
 
 void Editor::drawPresetBrowser(Canvas& c) {
-    browserRect_ = modalFrame(c, 600.0f, 440.0f, "Presets", browserClose_);
+    browserRect_ = modalFrame(c, 700.0f, 520.0f, "Presets", browserClose_);
     const Rect& m = browserRect_;
 
-    // Search: typing while the browser is open filters by name, description and author
-    searchRect_ = {m.x + 160.0f, m.maxY() - 40.0f, 340.0f, 26.0f};
+    // Search: typing while the browser is open filters the group by name, description, author and instrument
+    searchRect_ = {m.x + 188.0f, m.maxY() - 40.0f, 344.0f, 26.0f};
+    browserRandom_ = {searchRect_.maxX() + 10.0f, searchRect_.y, 90.0f, 26.0f};
+    modalButton(c, browserRandom_, "Random", false);
     c.fillRoundRect(searchRect_, 6.0f, kInsetBg);
     c.strokeRoundRect(searchRect_, 6.0f, search_.empty() ? kPanelBorder : kAccent, 1.0f);
     {
@@ -824,15 +1095,22 @@ void Editor::drawPresetBrowser(Canvas& c) {
         }
     }
 
-    const char* cats[8] = {"All", "Rhodes", "Wurlitzer", "Dyno/Bells", "Hybrid/Fx", "Clav/Grand", "User", "Favourites"};
-    const Rect tabs{m.x + 20.0f, m.maxY() - 86.0f, 560.0f, 28.0f};
-    c.fillRoundRect(tabs, 6.0f, kInsetBg);
-    const float tw = tabs.w / 8.0f;
-    for (int i = 0; i < 8; ++i) {
-        tabRects_[i] = {tabs.x + i * tw, tabs.y, tw, tabs.h};
-        const bool on = i == 7 ? favoritesOnly_ : (!favoritesOnly_ && category_ == kTabCategory[i]);
-        if (on) c.fillRoundRect(tabRects_[i].inset(3.0f, 3.0f), 4.0f, kAccent);
-        drawCentered(c, cats[i], tabRects_[i], on ? kSegmentOn : kSegment, on ? kHeaderBg : kTextMuted);
+    // Groups: the lists first, then the instruments in the order of the window
+    float gy = m.maxY() - 62.0f - 26.0f;
+    for (int i = 0; i < kNumGroups; ++i) {
+        if (i == kGroupKinds) {
+            c.fillRect({m.x + 26.0f, gy + 20.0f, 140.0f, 1.0f}, kHairline);
+            gy -= 12.0f;
+        }
+        const size_t count = presetsIn(i).size();
+        groupRects_[i] = {m.x + 14.0f, gy, 164.0f, 26.0f};
+        const bool on = group_ == i, over = groupRects_[i].contains(mouseX_, mouseY_);
+        if (on || over) c.fillRoundRect(groupRects_[i], 5.0f, on ? kAccent : kAccent.withAlpha(0.10f));
+        const Color ink = on ? kHeaderBg : count == 0 ? kTextDim : kTextPrimary;
+        c.drawText(groupName(i), groupRects_[i].x + 12.0f, gy + 6.0f, on ? kListItemOn : kListItem, ink);
+        const std::string n = std::to_string(count);
+        c.drawText(n, groupRects_[i].maxX() - 12.0f - c.textWidth(n, kLinkSub), gy + 7.0f, kLinkSub, on ? kHeaderBg : kTextDim);
+        gy -= 28.0f;
     }
 
     const Rect list = presetListRect();
@@ -847,30 +1125,28 @@ void Editor::drawPresetBrowser(Canvas& c) {
         const auto& presets = engine_->getPresetManager().getPresets();
         float rowY = list.maxY() - 28.0f;
         for (int k = listScroll_; k < static_cast<int>(items.size()) && rowY >= list.y; ++k) {
-            const int p = items[k];
-            const bool current = engine_->getCurrentPreset() == p;
-            const bool selected = selectedPreset_ == p;
-            if (current || selected) {
-                c.fillRoundRect({list.x + 4.0f, rowY - 2.0f, list.w - 18.0f, 22.0f}, 4.0f, kAccent.withAlpha(current ? 0.16f : 0.08f));
-            }
+            const auto& p = presets[static_cast<size_t>(items[static_cast<size_t>(k)])];
+            const bool current = engine_->getCurrentPreset() == items[static_cast<size_t>(k)];
+            const Rect row{list.x + 4.0f, rowY - 2.0f, list.w - 18.0f, 22.0f};
+            if (current || row.contains(mouseX_, mouseY_)) c.fillRoundRect(row, 4.0f, kAccent.withAlpha(current ? 0.16f : 0.07f));
             // Favourite star (click it to toggle)
             {
                 const float cx = list.x + 16.0f, cy = rowY + 8.0f, ro = 5.5f, ri = 2.4f;
                 float px = 0, py = 0;
-                const Color sc = presets[p].isFavorite ? kAccent : kTextDim.withAlpha(0.6f);
+                const Color sc = p.isFavorite ? kAccent : kTextDim.withAlpha(0.6f);
                 for (int v = 0; v <= 10; ++v) {
                     const float a = 1.5707963f + v * 0.6283185f, rr = (v & 1) ? ri : ro;
                     const float x = cx + rr * std::cos(a), y = cy + rr * std::sin(a);
-                    if (v > 0) c.strokeLine(px, py, x, y, sc, presets[p].isFavorite ? 1.6f : 1.0f);
+                    if (v > 0) c.strokeLine(px, py, x, y, sc, p.isFavorite ? 1.6f : 1.0f);
                     px = x; py = y;
                 }
-                if (presets[p].isFavorite) c.fillCircle(cx, cy, 2.2f, kAccent);
+                if (p.isFavorite) c.fillCircle(cx, cy, 2.2f, kAccent);
             }
-            c.drawText(presets[p].name, list.x + 32.0f, rowY + 2.0f, current ? kListItemOn : kListItem, current ? kAccent : kTextPrimary);
-            if (presets[p].isUserPreset) {
-                const float w = c.textWidth("USER", kCcTag);
-                c.drawText("USER", list.maxX() - 24.0f - w, rowY + 4.0f, kCcTag, kTextDim);
-            }
+            const std::string side = (p.isUserPreset && group_ != kGroupOwn ? "Yours \xC2\xB7 " : "") + instrumentName(p.values.data());
+            const float sideW = c.textWidth(side, kLinkSub);
+            c.drawText(side, list.maxX() - 24.0f - sideW, rowY + 3.0f, kLinkSub, kTextDim);
+            c.drawText(ellipsize(c, p.name, list.w - 72.0f - sideW, current ? kListItemOn : kListItem), list.x + 32.0f, rowY + 2.0f, current ? kListItemOn : kListItem,
+                       current ? kAccent : kTextPrimary);
             rowY -= 24.0f;
         }
         c.restore();
@@ -881,35 +1157,74 @@ void Editor::drawPresetBrowser(Canvas& c) {
             const float t = static_cast<float>(listScroll_) / (items.size() - rows);
             c.fillRoundRect({list.maxX() - 8.0f, list.maxY() - 4.0f - thumbH - t * (track - thumbH), 4.0f, thumbH}, 2.0f, kTextDim);
         }
-    }
-
-    // The selected (or loaded) preset's description
-    if (engine_) {
-        const int shownIdx = selectedPreset_ >= 0 ? selectedPreset_ : engine_->getCurrentPreset();
-        if (const auto* p = engine_->getPresetManager().getPreset(shownIdx)) {
-            float dy = list.y - 16.0f;
-            int lines = 0;
-            for (const auto& line : wrap(c, p->description.empty() ? p->name : p->description, m.w - 40.0f, kLinkSub)) {
-                if (++lines > 2) break;
-                c.drawText(line, m.x + 20.0f, dy, kLinkSub, kTextMuted);
-                dy -= c.lineHeight(kLinkSub) + 1.0f;
-            }
+        if (items.empty()) {
+            const char* why = !search_.empty() ? "Nothing here matches the search." : group_ == kGroupFavourites ? "Click a preset's star to keep it here."
+                              : group_ == kGroupOwn ? "Save... keeps the sound you are playing here." : "The presets you load appear here.";
+            drawCentered(c, why, list, kListItem, kTextDim);
         }
     }
 
-    browserSave_ = {m.x + 20.0f, m.y + 16.0f, 120.0f, 28.0f};
-    browserDelete_ = {m.x + 148.0f, m.y + 16.0f, 120.0f, 28.0f};
-    const bool canDelete = engine_ && selectedPreset_ >= 0 && engine_->getPresetManager().getPreset(selectedPreset_) &&
-                           engine_->getPresetManager().getPreset(selectedPreset_)->isUserPreset;
-    modalButton(c, browserSave_, "Save Preset\xE2\x80\xA6", true);
-    modalButton(c, browserDelete_, "Delete", false, canDelete);
-    char count[64];
-    std::snprintf(count, sizeof(count), "%d presets \xC2\xB7 click to load \xC2\xB7 star to favourite", static_cast<int>(items.size()));
-    c.drawText(count, m.x + 290.0f, m.y + 24.0f, kLinkSub, kTextDim);
+    // The loaded preset's description
+    const PresetItem* chosen = engine_ ? engine_->getPresetManager().getPreset(selectedPreset_ >= 0 ? selectedPreset_ : engine_->getCurrentPreset()) : nullptr;
+    if (chosen) {
+        float dy = list.y - 18.0f;
+        int lines = 0;
+        for (const auto& line : wrap(c, chosen->description, list.w, kLinkSub)) {
+            if (++lines > 2) break;
+            c.drawText(line, list.x, dy, kLinkSub, kTextMuted);
+            dy -= c.lineHeight(kLinkSub) + 1.0f;
+        }
+    }
+    const bool own = chosen && chosen->isUserPreset;
+    browserSave_ = {list.x, m.y + 16.0f, 112.0f, 28.0f};
+    browserRename_ = {browserSave_.maxX() + 8.0f, m.y + 16.0f, 96.0f, 28.0f};
+    browserDelete_ = {browserRename_.maxX() + 8.0f, m.y + 16.0f, 96.0f, 28.0f};
+    modalButton(c, browserSave_, "Save\xE2\x80\xA6", true);
+    modalButton(c, browserRename_, "Rename\xE2\x80\xA6", false, own);
+    modalButton(c, browserDelete_, "Delete", false, own);
+    c.drawText("Click or arrow keys to load", m.x + 20.0f, m.y + 32.0f, kLinkSub, kTextDim);
+    c.drawText("Double-click to load and close", m.x + 20.0f, m.y + 19.0f, kLinkSub, kTextDim);
+}
+
+// The dialog that names a new preset, or gives one of the user's a new name
+void Editor::openSave(bool rename) {
+    if (!engine_) return;
+    const auto* p = engine_->getPresetManager().getPreset(rename ? selectedPreset_ : engine_->getCurrentPreset());
+    if (rename && (!p || !p->isUserPreset)) return;
+    saveOpen_ = true;
+    renaming_ = rename;
+    saveName_ = p && p->isUserPreset ? p->name : "My Piano";
+}
+
+void Editor::confirmSave() {
+    if (saveName_.empty() || !engine_) return;
+    auto& manager = engine_->getPresetManager();
+    if (manager.isFactoryName(saveName_)) return; // the dialog says so
+    const auto* now = manager.getPreset(engine_->getCurrentPreset());
+    std::string current = now ? now->name : "";
+    if (renaming_) {
+        const auto* p = manager.getPreset(selectedPreset_);
+        const std::string old = p ? p->name : "";
+        if (!manager.renameUserPreset(selectedPreset_, saveName_)) return;
+        if (current == old) current = saveName_;
+    } else {
+        float values[kNumParams];
+        for (uint32_t i = 0; i < kNumParams; ++i) values[i] = engine_->getParamNormalized(i);
+        if (!manager.saveUserPreset(saveName_, PresetCategory::User, "mtyas", "", values)) return;
+        current = saveName_;
+        manager.noteUsed(manager.indexOf(saveName_));
+        if (browserOpen_) group_ = kGroupOwn;
+    }
+    // The list has changed, and the numbers with it
+    engine_->setCurrentPreset(manager.indexOf(current));
+    selectedPreset_ = manager.indexOf(saveName_);
+    saveOpen_ = false;
+    search_.clear();
+    if (browserOpen_) showSelectedPreset();
 }
 
 void Editor::drawSaveDialog(Canvas& c) {
-    saveRect_ = modalFrame(c, 420.0f, 200.0f, "Save Preset", saveClose_);
+    saveRect_ = modalFrame(c, 420.0f, 216.0f, renaming_ ? "Rename Preset" : "Save Preset", saveClose_);
     const Rect& m = saveRect_;
     c.drawText("Name", m.x + 20.0f, m.maxY() - 78.0f, kPanelTitle, kTextMuted);
     const Rect field{m.x + 20.0f, m.maxY() - 116.0f, m.w - 40.0f, 30.0f};
@@ -924,8 +1239,18 @@ void Editor::drawSaveDialog(Canvas& c) {
 
     saveOk_ = {m.maxX() - 140.0f, m.y + 16.0f, 120.0f, 28.0f};
     saveCancel_ = {m.maxX() - 268.0f, m.y + 16.0f, 120.0f, 28.0f};
+    bool possible = !saveName_.empty(), replaces = false;
+    std::string note;
+    if (engine_ && possible) {
+        const auto& manager = engine_->getPresetManager();
+        const int other = manager.wouldReplace(saveName_);
+        if (manager.isFactoryName(saveName_)) { possible = false; note = "A factory preset has this name."; }
+        else if (renaming_ && other >= 0 && other != selectedPreset_) { possible = false; note = "Another preset has this name."; }
+        else if (!renaming_ && other >= 0) { replaces = true; note = "This replaces your preset of the same name."; }
+    }
+    c.drawText(note, m.x + 20.0f, m.maxY() - 138.0f, kLinkSub, kAccent);
     modalButton(c, saveCancel_, "Cancel", false);
-    modalButton(c, saveOk_, "Save", true, !saveName_.empty());
+    modalButton(c, saveOk_, renaming_ ? "Rename" : replaces ? "Replace" : "Save", true, possible);
 }
 
 void Editor::drawAbout(Canvas& c) {
@@ -988,6 +1313,7 @@ void Editor::drawMenu(Canvas& c) {
 // =============================================================================
 void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
     forceRedraw_ = true;
+    syncLayout();
     hideTip();
     typeCandidate_ = kNumParams;
     pressMoved_ = false;
@@ -1028,82 +1354,69 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
 
     if (browserOpen_) {
         if (browserClose_.contains(x, y) || !browserRect_.contains(x, y)) { browserOpen_ = false; return; }
-        for (int i = 0; i < 8; ++i) {
-            if (!tabRects_[i].contains(x, y)) continue;
-            favoritesOnly_ = i == 7;
-            if (i < 7) category_ = kTabCategory[i];
+        for (int i = 0; i < kNumGroups; ++i) {
+            if (!groupRects_[i].contains(x, y)) continue;
+            group_ = i;
             listScroll_ = 0;
+            showSelectedPreset();
             return;
         }
-        if (browserSave_.contains(x, y)) { saveOpen_ = true; saveName_ = "My Piano"; return; }
+        if (browserRandom_.contains(x, y)) { randomPreset(); return; }
+        if (browserSave_.contains(x, y)) { openSave(false); return; }
+        if (browserRename_.contains(x, y)) { openSave(true); return; }
         if (browserDelete_.contains(x, y)) {
-            if (engine_ && selectedPreset_ >= 0) {
-                const auto* p = engine_->getPresetManager().getPreset(selectedPreset_);
-                if (p && p->isUserPreset) { engine_->getPresetManager().deleteUserPreset(selectedPreset_); selectedPreset_ = -1; }
+            if (!engine_) return;
+            auto& manager = engine_->getPresetManager();
+            const auto* p = manager.getPreset(selectedPreset_);
+            const auto* now = manager.getPreset(engine_->getCurrentPreset());
+            const std::string current = now ? now->name : "";
+            if (p && p->isUserPreset && manager.deleteUserPreset(selectedPreset_)) {
+                engine_->setCurrentPreset(manager.indexOf(current));
+                selectedPreset_ = -1;
             }
             return;
         }
         const Rect list = presetListRect();
         if (list.contains(x, y) && engine_) {
             const std::vector<int> items = visiblePresets();
-            const int row = static_cast<int>((list.maxY() - 4.0f - y) / 24.0f);
-            const int k = listScroll_ + row;
-            if (row >= 0 && k < static_cast<int>(items.size()) && x < list.x + 28.0f) {
-                const auto* fav = engine_->getPresetManager().getPreset(items[k]);
-                if (fav) engine_->getPresetManager().setFavorite(items[k], !fav->isFavorite);
+            const int row = static_cast<int>((list.maxY() - 4.0f - y) / 24.0f), k = listScroll_ + row;
+            if (row < 0 || k >= static_cast<int>(items.size())) return;
+            const int index = items[static_cast<size_t>(k)];
+            if (x < list.x + 28.0f) {
+                const auto* fav = engine_->getPresetManager().getPreset(index);
+                if (fav) engine_->getPresetManager().setFavorite(index, !fav->isFavorite);
                 return;
             }
-            if (row >= 0 && k < static_cast<int>(items.size())) {
-                const auto* p = engine_->getPresetManager().getPreset(items[k]);
-                selectedPreset_ = items[k];
-                engine_->loadPreset(items[k]);
-                for (uint32_t i = 0; i < kNumParams; ++i) if (host_.paramChanged) host_.paramChanged(i, engine_->getParamNormalized(i));
-                if (p && !p->isUserPreset) browserOpen_ = false; // keep open on user presets so they can be deleted
-            }
+            const bool twice = lastClickedPreset_ == index && timeSec - lastClickTime_ < 0.35;
+            lastClickedPreset_ = index;
+            lastClickTime_ = timeSec;
+            if (twice) { browserOpen_ = false; return; }
+            loadPresetAt(index);
         }
         return;
     }
 
-    // Header: instrument buttons are macros that also set the three stages
-    for (int i = 0; i < 4; ++i) {
-        if (modelButtons_[i].contains(x, y)) {
-            if (engine_) engine_->pushUndoState("Instrument");
-            setParam(kParamKeyboard, 0.0f);
-            setParam(kParamModelType, i / 3.0f);
-            const bool reed = i == 2, electrostatic = i == 2 || i == 3;
-            setParam(kParamResonator, reed ? 1.0f : 0.0f);
-            setParam(kParamPickupType, electrostatic ? 1.0f : 0.0f);
-            setParam(kParamAmpType, electrostatic ? 1.0f : 0.0f);
-            return;
-        }
+    for (int i = 0; i < kNumKinds; ++i) {
+        if (instrumentTiles_[i].contains(x, y)) { chooseInstrument(static_cast<InstrumentKind>(i)); return; }
     }
-    for (int g = 0; g < 3; ++g) {
-        for (int k = 0; k < 2; ++k) {
-            if (stageRects_[g][k].contains(x, y)) {
-                const uint32_t ids[3] = {kParamResonator, kParamPickupType, kParamAmpType};
-                if (engine_) engine_->pushUndoState("Stage");
-                if (g < 2 && stages().keyboard != kInstStages) setParam(kParamKeyboard, 0.0f);
-                setParam(ids[g], static_cast<float>(k));
-                return;
-            }
-        }
-    }
-    if (undoBtn_.contains(x, y)) { if (engine_) engine_->undo(); return; }
-    if (redoBtn_.contains(x, y)) { if (engine_) engine_->redo(); return; }
+    if (saveBtn_.contains(x, y)) { openSave(false); return; }
+    if (undoBtn_.contains(x, y)) { mixing_ = false; if (engine_) engine_->undo(); return; }
+    if (redoBtn_.contains(x, y)) { mixing_ = false; if (engine_) engine_->redo(); return; }
     if (midiBtn_.contains(x, y)) {
         if (engine_) { if (engine_->getLearningParamId() >= 0) engine_->stopMidiLearn(); else engine_->startMidiLearn(0); }
         return;
     }
-    auto stepPreset = [&](int dir) {
-        if (!engine_) return;
-        const int count = engine_->getPresetManager().getPresetCount();
-        if (count <= 0) return;
-        engine_->loadPreset((engine_->getCurrentPreset() + dir + count) % count);
-        for (uint32_t i = 0; i < kNumParams; ++i) if (host_.paramChanged) host_.paramChanged(i, engine_->getParamNormalized(i));
-    };
     if (presetPrev_.contains(x, y)) { stepPreset(-1); return; }
     if (presetNext_.contains(x, y)) { stepPreset(1); return; }
-    if (presetBox_.contains(x, y)) { browserOpen_ = true; selectedPreset_ = -1; return; }
+    if (presetBox_.contains(x, y)) {
+        browserOpen_ = true;
+        if (presetsIn(group_).empty()) group_ = kGroupAll;
+        selectedPreset_ = engine_ ? engine_->getCurrentPreset() : -1;
+        lastClickedPreset_ = -1;
+        search_.clear();
+        showSelectedPreset();
+        return;
+    }
     if (aboutBtn_.contains(x, y)) { aboutOpen_ = true; return; }
     for (int i = 0; i < kNumPages; ++i) {
         if (pageTabs_[i].contains(x, y)) {
@@ -1113,6 +1426,10 @@ void Editor::mouseDown(float x, float y, bool fine, double timeSec) {
         }
     }
     if (mouseDownToggle(x, y)) return;
+    if (page_ == kPageSound) {
+        if (mouseDownChoice(x, y)) return;
+        for (const auto& p : panels_) if (p.page != 0 && p.title.contains(x, y)) { page_ = p.page; return; }
+    }
     for (size_t i = 0; i < easyKnobs_.size(); ++i) {
         if (!easyKnobs_[i].rect.contains(x, y)) continue;
         const uint32_t pid = easyKnobs_[i].paramId;
@@ -1388,7 +1705,7 @@ bool Editor::keyAction(Key k) {
             if (typingFresh_) typingText_.clear();
             else if (!typingText_.empty()) typingText_.pop_back();
             typingFresh_ = false;
-        } else {
+        } else if (k == Key::Enter || k == Key::Escape) {
             finishTyping(k == Key::Enter);
         }
         return true;
@@ -1400,15 +1717,7 @@ bool Editor::keyAction(Key k) {
             if (!saveName_.empty()) saveName_.pop_back();
             return true;
         }
-        if (k == Key::Enter && !saveName_.empty() && engine_) {
-            float values[kNumParams];
-            for (uint32_t i = 0; i < kNumParams; ++i) values[i] = engine_->getParamNormalized(i);
-            engine_->getPresetManager().saveUserPreset(saveName_, PresetCategory::User, "mtyas", "", values);
-            saveOpen_ = false;
-            category_ = PresetCategory::User;
-            listScroll_ = 0;
-            return true;
-        }
+        if (k == Key::Enter) confirmSave();
         return true;
     }
     if (browserOpen_ && !search_.empty() && (k == Key::Escape || k == Key::Backspace)) {
@@ -1421,14 +1730,12 @@ bool Editor::keyAction(Key k) {
         listScroll_ = 0;
         return true;
     }
+    if (browserOpen_ && (k == Key::Up || k == Key::Down)) { stepPreset(k == Key::Down ? 1 : -1); return true; }
     if (k == Key::Enter && browserOpen_ && engine_) {
-        // Enter loads the first match
+        // Return keeps what is loaded; after a search it loads the first match
         const auto items = visiblePresets();
-        if (!items.empty()) {
-            engine_->loadPreset(items[0]);
-            for (uint32_t i = 0; i < kNumParams; ++i) if (host_.paramChanged) host_.paramChanged(i, engine_->getParamNormalized(i));
-            browserOpen_ = false;
-        }
+        if (!items.empty() && !search_.empty() && std::find(items.begin(), items.end(), engine_->getCurrentPreset()) == items.end()) loadPresetAt(items[0]);
+        browserOpen_ = false;
         return true;
     }
     if (k == Key::Escape) {
@@ -1462,7 +1769,7 @@ uint64_t Editor::stateHash() const {
         mixIn(engine_->cabinetGeneration());
         if (engine_->isLearningVelocity()) mixIn(static_cast<uint64_t>(engine_->learntVelocityLow() * 256 + engine_->learntVelocityHigh() + 1));
         mixIn(std::hash<std::string>()(search_));
-        mixIn(favoritesOnly_ * 2 + abSlot_);
+        mixIn(static_cast<uint64_t>(group_ * 4 + mixing_ * 2 + abSlot_));
         for (const auto& p : engine_->getPresetManager().getPresets()) mixIn(p.isFavorite);
         mixIn(static_cast<uint64_t>(zoom_ * 100.0f));
     }
@@ -1641,7 +1948,7 @@ void Editor::addSlider(Canvas& c, const Rect& r, uint32_t id, bool enabled) {
 }
 
 void Editor::drawToggle(Canvas& c, const Rect& r, uint32_t id, const char* label) {
-    const bool on = engine_ ? switchOn(engine_->getParamNormalized(id)) : true;
+    const bool on = id == kParamModelType ? stepIndex(norm(id), 3) == 1 : engine_ ? switchOn(engine_->getParamNormalized(id)) : true;
     const bool armed = engine_ && engine_->getLearningParamId() == static_cast<int32_t>(id);
     c.fillRoundRect(r, r.h * 0.5f, on ? kAccent.withAlpha(0.16f) : kInsetBg);
     c.strokeRoundRect(r, r.h * 0.5f, armed ? kLearn : (on ? kAccent.withAlpha(0.7f) : kPanelBorder), 1.0f);
@@ -1664,8 +1971,12 @@ bool Editor::mouseDownToggle(float x, float y) {
     for (const auto& t : list) {
         if (!t.rect.contains(x, y)) continue;
         if (engine_ && engine_->getLearningParamId() >= 0) { engine_->startMidiLearn(t.paramId); return true; }
-        const bool on = engine_ ? switchOn(engine_->getParamNormalized(t.paramId)) : true;
         if (engine_) engine_->pushUndoState(kParamMetadata[t.paramId].name);
+        if (t.paramId == kParamModelType) { // Dyno-My-Piano: a Rhodes with other pickups and voicing
+            setParam(kParamModelType, stepIndex(norm(kParamModelType), 3) == 1 ? 0.0f : 1.0f / 3.0f);
+            return true;
+        }
+        const bool on = engine_ ? switchOn(engine_->getParamNormalized(t.paramId)) : true;
         setParam(t.paramId, on ? 0.0f : 1.0f);
         return true;
     }
@@ -1867,7 +2178,7 @@ void Editor::drawMeter(Canvas& c, const Rect& r, float level, bool reverse) {
 // chain, keyboard and output meters stay put and the plugin reads as one instrument.
 // =============================================================================
 void Editor::drawPageBar(Canvas& c) {
-    static const char* names[kNumPages] = {"SOUND", "MOD", "MACROS", "FX", "SPACE", "EQ", "DYNAMICS", "KEYS", "PLAY"};
+    static const char* names[kNumPages] = {"SOUND", "FX", "SPACE", "EQ", "DYNAMICS", "MOD", "LAB", "KEYS", "PLAY"};
     const float* widths = kPageTabWidths;
     float x = 16.0f;
     const float y = pageBarY_, h = 30.0f;
@@ -1913,7 +2224,7 @@ void Editor::drawPage(Canvas& c) {
     const Rect area{16.0f, 132.0f, 868.0f, 502.0f};
     switch (page_) {
         case kPageMod: drawLabMod(c, area); break;
-        case kPageMacros: drawLabMacros(c, area); break;
+        case kPageLab: drawLabMaterials(c, area); break;
         case kPageFx: drawLabFx(c, area); break;
         case kPageSpace: drawLabSpace(c, area); break;
         case kPageEq: drawLabEq(c, area); break;
@@ -2054,9 +2365,9 @@ void Editor::drawLfoView(Canvas& c, const Rect& r, int lfo) {
     c.fillCircle(x, y, 3.5f, kLearn);
 }
 
-void Editor::drawLabMacros(Canvas& c, const Rect& area) {
+void Editor::drawLabMaterials(Canvas& c, const Rect& area) {
     const Rect card{area.x, area.maxY() - 150.0f, area.w, 150.0f};
-    drawCard(c, card, "IMPOSSIBLE INSTRUMENT");
+    drawCard(c, card, "MATERIALS & PICKUPS");
     const float cw = card.w / 7.0f;
     auto knobAt = [&](int col, uint32_t id) {
         modKnobs_.push_back({id, {card.x + cw * col + 9.0f, card.y + 10.0f, cw - 18.0f, 89.0f}, 23.0f, false});
@@ -2079,7 +2390,7 @@ void Editor::drawLabMacros(Canvas& c, const Rect& area) {
         {"Material", "Steel to glass to carbon fibre. A longer ring, stretched, inharmonic bell overtones and a louder chime as the knob moves right, even with the Chime knob low. Applies to tines and reeds."},
         {"Pickups and Spread", "Put one to four magnetic pickups along the tine and sum them in phase; Spread sets how far apart they sit. The tine's bark moves from the single-pickup law to a comb-like blend. (Magnetic pickup only.)"},
         {"Gap FM and Ratio", "Swings the pickup gap and offset at an audio-rate multiple of every note's pitch. Small amounts add shimmer; large amounts turn into bell-like FM, and it stays tuned because it follows the note. Ratio Mode Exact snaps the ratio to 1:4, 1:2, 1:1, 2:1 .. 8:1 for harmonic tones."},
-        {"Morph", "Crossfades from the selected resonator (tine or reed) to the other one while the note rings. Have it above zero when you play the note; automate or modulate it to sweep from Rhodes to Wurlitzer within a held chord."}};
+        {"Morph", "Crossfades from the instrument's tine or reed to the other one while the note rings. Have it above zero when you play the note; automate or modulate it to sweep from Rhodes to Wurlitzer within a held chord."}};
     for (const auto& it : items) {
         c.drawText(it.head, help.x + 20.0f, y, kAboutHead, kTextPrimary);
         y -= 4.0f;
@@ -2528,28 +2839,10 @@ bool Editor::mouseDownSpace(float x, float y) {
 
 // ---- Keys: which keyboard, how it is played, and every key's own voicing --------------------
 void Editor::drawLabKeys(Canvas& c, const Rect& area) {
-    auto caption = [&](const char* s, float x, float y) { c.drawText(s, x, y, kPanelTitle, kTextDim); };
-    const int keyboard = stages().keyboard;
-    const bool clav = keyboard == kInstClavinet;
-
-    const Rect inst{area.x, area.maxY() - 196.0f, 430.0f, 196.0f};
-    drawCard(c, inst, "KEYBOARD");
-    const struct { const char* label; uint32_t id; bool enabled; } rows[4] = {
-        {"INSTRUMENT", kParamKeyboard, true},
-        {"RHODES YEARS", kParamEra, keyboard == kInstStages && !stages().reed},
-        {"CLAV PICKUPS", kParamClavPickups, clav},
-        {"CLAV ROCKERS", kParamClavTone, clav}};
-    for (int i = 0; i < 4; ++i) {
-        const float y = inst.maxY() - 62.0f - 38.0f * static_cast<float>(i);
-        caption(rows[i].label, inst.x + 18.0f, y + 8.0f);
-        addStepper(c, {inst.x + 124.0f, y, 180.0f, 26.0f}, rows[i].id, rows[i].enabled);
-    }
-    modKnobs_.push_back({kParamMute, {inst.x + 318.0f, inst.y + 48.0f, 100.0f, 89.0f}, 23.0f, false});
-
-    const Rect touch{area.x + 438.0f, inst.y, area.w - 438.0f, inst.h};
+    const Rect touch{area.x, area.maxY() - 134.0f, area.w, 134.0f};
     drawCard(c, touch, "TOUCH & ACTION");
     const bool learning = engine_ && engine_->isLearningVelocity();
-    velLearn_ = {touch.x + 18.0f, touch.maxY() - 62.0f, 150.0f, 26.0f};
+    velLearn_ = {touch.x + 18.0f, touch.maxY() - 64.0f, 150.0f, 26.0f};
     modalButton(c, velLearn_, learning ? "Done" : "Learn my keyboard", learning);
     std::string note = velMessage_;
     if (learning) {
@@ -2559,19 +2852,19 @@ void Editor::drawLabKeys(Canvas& c, const Rect& area) {
         note = "Fits the hammers to what your keyboard sends, soft to hard.";
     }
     {
-        float ty = velLearn_.maxY() - 12.0f;
-        for (const auto& line : wrap(c, note, touch.maxX() - velLearn_.maxX() - 28.0f, kLinkSub)) {
-            c.drawText(line, velLearn_.maxX() + 14.0f, ty, kLinkSub, learning ? kTextPrimary : kTextDim);
+        float ty = velLearn_.y - 16.0f;
+        for (const auto& line : wrap(c, note, 250.0f, kLinkSub)) {
+            c.drawText(line, velLearn_.x, ty, kLinkSub, learning ? kTextPrimary : kTextDim);
             ty -= c.lineHeight(kLinkSub) + 1.0f;
         }
     }
     const uint32_t ids[6] = {kParamVelLow, kParamVelHigh, kParamKeyNoise, kParamDamperNoise, kParamPedalNoise, kParamMechMain};
-    const float kw = (touch.w - 16.0f) / 6.0f;
-    for (int i = 0; i < 6; ++i) modKnobs_.push_back({ids[i], {touch.x + 8.0f + kw * static_cast<float>(i), touch.y + 26.0f, kw, 81.0f}, 19.0f, false});
-    c.drawText("The action has an output of its own too (VST3, CLAP): To Amp 0 % leaves it only there.", touch.x + 18.0f, touch.y + 9.0f, kLinkSub, kTextDim);
+    const float left = touch.x + 296.0f, kw = (touch.maxX() - 12.0f - left) / 6.0f;
+    for (int i = 0; i < 6; ++i) modKnobs_.push_back({ids[i], {left + kw * static_cast<float>(i), touch.y + 27.0f, kw, 81.0f}, 19.0f, false});
+    c.drawText("The action has an output of its own too (VST3, CLAP): To Amp 0 % leaves it only there.", left + 14.0f, touch.y + 9.0f, kLinkSub, kTextDim);
 
     // Every key by itself
-    const Rect bench{area.x, area.y, area.w, area.h - inst.h - 8.0f};
+    const Rect bench{area.x, area.y, area.w, area.h - touch.h - 8.0f};
     drawCard(c, bench, "KEY BY KEY");
     static const char* names[4] = {"Level", "Tuning", "Decay", "Tone"};
     for (int i = 0; i < 4; ++i) {
@@ -2831,6 +3124,7 @@ void Editor::switchAb(int slot) {
         abValid_[slot] = true;
     }
     abSlot_ = slot;
+    mixing_ = false;
     forceRedraw_ = true;
 }
 

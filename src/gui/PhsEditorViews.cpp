@@ -405,8 +405,21 @@ bool Editor::tipAt(float x, float y, Tip& out) const {
         {pedal_, "Sustain", "The sustain pedal. Click to hold or let go."},
         {pitchWheel_, "Pitch", "Drag to bend. It springs back when you let go."}, {modWheel_, "Modulation", "Adds tremolo, and moves what the Mod page points it at."}};
     for (const auto& p : places) if (p.r.contains(x, y)) { out = {p.r, p.title, p.text, kNumParams}; return true; }
+    static const char* about[kNumKinds] = {
+        "Tines struck by hammers, in front of magnetic pickups. Mk I, Mk II, Mk V, each with or without the Dyno-My-Piano rebuild.",
+        "The 200A: steel reeds between charged plates, its own amplifier and vibrato.",
+        "Strings struck by rubber tangents, with two pickups and the filter rockers.",
+        "Short strings, leather hammers and piezo pickups: the touring grand of the late seventies.",
+        "Reeds pulled by sticky pads.",
+        "Put one together: a tine or a reed, on either pickup, into either amplifier."};
+    for (int i = 0; i < kNumKinds; ++i)
+        if (instrumentTiles_[i].contains(x, y)) { out = {instrumentTiles_[i], kKindNames[i], std::string(about[i]) + "\nChanges the instrument and its amplifier. Knobs and effects stay.", kNumParams}; return true; }
+    if (saveBtn_.contains(x, y)) { out = {saveBtn_, "Save", "Keeps the sound as one of your own presets.", kNumParams}; return true; }
     for (const auto& t : page_ == kPageSound ? panelToggles_ : toggles_) if (t.rect.contains(x, y)) return of(t.paramId, t.rect, false);
     if (page_ == kPageSound) {
+        for (const auto& ch : choices_) if (ch.rect.contains(x, y)) return of(ch.param, ch.rect, false);
+        for (const auto& p : panels_) if (p.page != 0 && p.title.contains(x, y)) { out = {p.title, "More", "Opens the page with all of this effect's settings.", kNumParams}; return true; }
+        if (noteView_.contains(x, y)) { out = {noteView_, "One note", "Middle C of the instrument as you have set it, before pedals, amplifier and effects.", kNumParams}; return true; }
         for (const auto& k : knobs_) if (k.rect.contains(x, y)) return of(k.paramId, k.rect, true);
         return false;
     }

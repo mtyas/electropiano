@@ -1,3 +1,26 @@
+## electropiano v0.86
+
+### One clear way to the instrument
+- **Six instruments in one row**: Rhodes, Wurlitzer, Clavinet, Electric Grand, Pianet and Hybrid. The Clavinet, grand and
+  Pianet are no longer hidden on the Keys page.
+- **Each shows only what it has**: the years and the Dyno switch on the Rhodes, pickups and rockers in plain sight on the
+  Clavinet, tine or reed and the two pickups on the Hybrid. Nothing on the panel is dead.
+- The **amp** chooses its own circuit, Suitcase or 200A, for every instrument.
+- **One note**: a picture of middle C and its overtones that follows the knobs.
+- Effects in the order of the signal, and a click on a panel's title opens the page with the rest of it. The Macros page
+  is now called **Lab**.
+
+### Presets
+- A new browser: groups for favourites, last used, your own and every instrument, with counts; arrow keys, random, rename.
+  A click loads and the browser stays open.
+- **12 new presets** for the Clavinet, grand, Pianet and Hybrid (51 in all).
+- Saving says when it would replace a preset. Deleted presets go to a folder from where you can put them back.
+- Projects remember their preset by name.
+
+Projects from before open as they were and sound the same.
+
+---
+
 ## electropiano v0.85
 
 ### The window
@@ -84,9 +107,9 @@ controls and your own tunings.
 
 | File | Contents |
 |---|---|
-| `electropiano-v0.85-macOS-Universal.zip` | CLAP, VST3, AU, LV2, standalone app (Apple Silicon + Intel) |
-| `electropiano-v0.85-Windows-x64.zip` | CLAP, VST3, LV2 |
-| `electropiano-v0.85-Linux-x64.tar.gz` | CLAP, VST3, LV2 (X11) |
+| `electropiano-v0.86-macOS-Universal.zip` | CLAP, VST3, AU, LV2, standalone app (Apple Silicon + Intel) |
+| `electropiano-v0.86-Windows-x64.zip` | CLAP, VST3, LV2 |
+| `electropiano-v0.86-Linux-x64.tar.gz` | CLAP, VST3, LV2 (X11) |
 
 Installation and every control are explained in the
 [user manual](https://github.com/mtyas/electropiano/blob/main/docs/MANUAL.md). The macOS builds are
